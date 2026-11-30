@@ -281,7 +281,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 lyricsStore.clear(key)
                 Songs.noLyricsMark(app, key).delete()
             }
-            if (key == songKey) _state.update { it.copy(lyrics = null, lyricsStatus = "排隊抓歌詞") }
+            if (key == songKey) _state.update { it.copy(lyrics = null, lyricsStatus = SeparationService.LYRICS_WAITING) }
             SeparationService.enqueueLyrics(app, key, title)
         }
     }
