@@ -203,6 +203,12 @@ FN(void, setPlaying)(JNIEnv*, jobject, jlong h, jboolean v) { D(h).setPlaying(v)
 FN(void, seek)(JNIEnv*, jobject, jlong h, jdouble s) { D(h).seekSeconds(s); }
 FN(void, setStemGain)(JNIEnv*, jobject, jlong h, jint s, jfloat g) { D(h).setStemGain(s, g); }
 FN(void, setStemMute)(JNIEnv*, jobject, jlong h, jint s, jboolean m) { D(h).setStemMute(s, m); }
+// 升降 Key (semitones) and 速度 (rate, pitch kept): both through the stretcher.
+FN(void, setTranspose)(JNIEnv*, jobject, jlong h, jfloat semis) { D(h).setTransposeSemitones(semis); }
+FN(void, setTempo)(JNIEnv*, jobject, jlong h, jfloat rate) {
+    D(h).setKeylock(rate != 1.0f);  // a faster / slower song keeps its key
+    D(h).setRate(rate);
+}
 FN(void, setMasterGain)(JNIEnv*, jobject, jlong h, jfloat g) { N(h)->player.engine()->setMasterGain(g); }
 
 // out = [positionSec, durationSec, playing (0/1), peak, loaded (0/1)]

@@ -1,6 +1,9 @@
 package com.znikang.karaoke
 
 import android.app.Application
+import android.content.Context
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -10,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,6 +31,9 @@ data class KaraokeState(
     val level: Float = 0f,          // output peak 0..1, drives the background
     val hasVocalStem: Boolean = false,
     val vocalsOn: Boolean = true,   // 原唱 (true) / 伴唱 (false)
+    val guide: Float = 0f,          // 導唱: vocals level while 伴唱 (0 = none)
+    val key: Int = 0,               // 升降 Key, semitones
+    val tempo: Float = 1f,          // 速度
     val separation: SepState? = null,
 ) {
     enum class Status { Empty, Loading, Ready, Error }
@@ -41,6 +48,21 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private var songKey: String? = null
     private val _state = MutableStateFlow(KaraokeState())
     val state: StateFlow<KaraokeState> = _state
+
+    private val prefs = app.getSharedPreferences("songs", Context.MODE_PRIVATE)
+    private var vocalGain = 1f       // what the vocals stem is set to now (for the fade)
+    private var fade: Job? = null
+
+    /** Headset / Bluetooth remote: play-pause, next = 原唱／伴唱, previous = from the top. */
+    private val session = MediaSession(app, "Karaoke").apply {
+        setCallback(object : MediaSession.Callback() {
+            override fun onPlay() { if (!_state.value.playing) togglePlay() }
+            override fun onPause() { if (_state.value.playing) togglePlay() }
+            override fun onSkipToNext() = setVocals(!_state.value.vocalsOn)
+            override fun onSkipToPrevious() = seekTo(0f)
+        })
+        isActive = true
+    }
 
     val npuTest = NpuTester(app, viewModelScope)
     private val _npu = MutableStateFlow(NpuSettings())
@@ -59,9 +81,11 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 NativeBridge.getState(handle, v)
                 if (v[4] > 0.5f) {
+                    val wasPlaying = _state.value.playing
                     _state.update {
                         it.copy(position = v[0], duration = v[1], playing = v[2] > 0.5f, level = v[3].coerceIn(0f, 1f))
                     }
+                    if (wasPlaying != _state.value.playing) publishSession()
                 }
                 if (++tick % 20 == 0) NativeBridge.collectGarbage(handle)
                 delay(if (_state.value.playing) 33L else 200L)
@@ -86,10 +110,14 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val title = name.substringBeforeLast('.')
         val key = songKey(name, size)
         songKey = key
+        val songKeyShift = prefs.getInt("key_$key", 0)  // the key this song was sung in last time
         _state.update {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
-                    hasVocalStem = false, separation = SeparationStatus.states.value[key])
+                    hasVocalStem = false, separation = SeparationStatus.states.value[key],
+                    key = songKeyShift, tempo = 1f)
         }
+        NativeBridge.setTranspose(handle, songKeyShift.toFloat())
+        NativeBridge.setTempo(handle, 1f)
         viewModelScope.launch {
             if (Songs.isSeparated(app, key)) {
                 loadSeparated(key, keepPlace = false)
@@ -113,6 +141,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了這首：$err") }
                 return@launch
             }
+            setVocalGain(1f, fadeMs = 0)
             startPlaying(0f, true)
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
             if (SeparationStatus.states.value[key] !is SepState.Running) SeparationService.enqueue(app, key, title)
@@ -137,7 +166,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了分離後的檔：$err") }
                 return@launch
             }
-            NativeBridge.setStemMute(handle, VOCALS, !vocalsOn)
+            setVocalGain(if (vocalsOn) 1f else _state.value.guide, fadeMs = 0)
             startPlaying(pos, wasPlaying)
             _state.update {
                 it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = true, vocalsOn = vocalsOn)
@@ -163,11 +192,65 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun skip(seconds: Float) = seekTo((_state.value.position + seconds).coerceIn(0f, _state.value.duration))
 
-    /** 原唱／伴唱: the vocals stem on or off. */
+    /** 原唱／伴唱: the vocals stem up or down to the 導唱 level, with a short fade. */
     fun setVocals(on: Boolean) {
         if (!_state.value.hasVocalStem) return
-        NativeBridge.setStemMute(handle, VOCALS, !on)
         _state.update { it.copy(vocalsOn = on) }
+        setVocalGain(if (on) 1f else _state.value.guide, fadeMs = 300)
+        publishSession()
+    }
+
+    /** 導唱音量 (0..1): how much of the original singer stays in 伴唱. */
+    fun setGuide(level: Float) {
+        _state.update { it.copy(guide = level) }
+        if (!_state.value.vocalsOn) setVocalGain(level, fadeMs = 0)
+    }
+
+    /** 升降 Key, -6..+6 semitones; remembered per song. */
+    fun setKey(semitones: Int) {
+        val k = semitones.coerceIn(-6, 6)
+        _state.update { it.copy(key = k) }
+        NativeBridge.setTranspose(handle, k.toFloat())
+        songKey?.let { prefs.edit().putInt("key_$it", k).apply() }
+    }
+
+    /** 速度 0.8..1.2, key unchanged. */
+    fun setTempo(rate: Float) {
+        val r = (Math.round(rate.coerceIn(0.8f, 1.2f) * 20) / 20f)
+        _state.update { it.copy(tempo = r) }
+        NativeBridge.setTempo(handle, r)
+    }
+
+    /** The engine smooths every change over 5 ms; steps every 20 ms make a gentle fade. */
+    private fun setVocalGain(target: Float, fadeMs: Int) {
+        fade?.cancel()
+        if (fadeMs <= 0) {
+            vocalGain = target
+            NativeBridge.setStemGain(handle, VOCALS, target)
+            return
+        }
+        val from = vocalGain
+        fade = viewModelScope.launch {
+            val steps = (fadeMs / 20).coerceAtLeast(1)
+            for (i in 1..steps) {
+                vocalGain = from + (target - from) * i / steps
+                NativeBridge.setStemGain(handle, VOCALS, vocalGain)
+                delay(20)
+            }
+        }
+    }
+
+    private fun publishSession() {
+        val st = if (_state.value.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        session.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(
+                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+                )
+                .setState(st, (_state.value.position * 1000).toLong(), _state.value.tempo)
+                .build(),
+        )
     }
 
     fun stopSeparation() {
@@ -192,6 +275,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         // The engine belongs to the process (App); just stop the song.
         NativeBridge.setPlaying(handle, false)
+        session.release()
     }
 
     private fun nameAndSize(uri: Uri): Pair<String, Long> {

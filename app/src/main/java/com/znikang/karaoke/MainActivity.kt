@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -135,6 +138,9 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
             TransportButtons(s, vm)
             Spacer(Modifier.height(16.dp))
             SongButtons(s, vm, onPick, onSettings)
+            Spacer(Modifier.height(12.dp))
+            KeyTempo(s, vm)
+            GuideSlider(s, vm)
         }
     }
 }
@@ -181,6 +187,11 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
                     TransportButtons(s, vm)
                     Spacer(Modifier.weight(1f))
                     SongButtons(s, vm, onPick, onSettings)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KeyTempo(s, vm)
+                    Spacer(Modifier.width(24.dp))
+                    Box(Modifier.weight(1f)) { GuideSlider(s, vm) }
                 }
             }
         }
@@ -235,6 +246,55 @@ private fun Transport(s: KaraokeState, vm: KaraokeViewModel) {
         Text(fmt(dragging ?: s.position), color = TextDim, fontSize = 12.sp)
         Spacer(Modifier.weight(1f))
         Text(fmt(s.duration), color = TextDim, fontSize = 12.sp)
+    }
+}
+
+/** 升降 Key and 速度. */
+@Composable
+private fun KeyTempo(s: KaraokeState, vm: KaraokeViewModel) {
+    val ready = s.status == KaraokeState.Status.Ready
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Key", color = TextDim, fontSize = 13.sp)
+        StepButton("♭", ready && s.key > -6) { vm.setKey(s.key - 1) }
+        Text(
+            if (s.key == 0) "原調" else "%+d".format(s.key),
+            color = if (s.key == 0) TextMain else Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(40.dp), textAlign = TextAlign.Center,
+        )
+        StepButton("♯", ready && s.key < 6) { vm.setKey(s.key + 1) }
+        Spacer(Modifier.width(12.dp))
+        Text("速度", color = TextDim, fontSize = 13.sp)
+        StepButton("−", ready && s.tempo > 0.8f) { vm.setTempo(s.tempo - 0.05f) }
+        Text(
+            "${Math.round(s.tempo * 100)}%",
+            color = if (s.tempo == 1f) TextMain else Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(48.dp), textAlign = TextAlign.Center,
+        )
+        StepButton("+", ready && s.tempo < 1.2f) { vm.setTempo(s.tempo + 0.05f) }
+    }
+}
+
+/** Small square button for Key / 速度 steps (fits a phone's width). */
+@Composable
+private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick, enabled = enabled,
+        contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp),
+    ) { Text(label, fontSize = 18.sp) }
+}
+
+/** 導唱音量: only in 伴唱. */
+@Composable
+private fun GuideSlider(s: KaraokeState, vm: KaraokeViewModel) {
+    if (!s.hasVocalStem || s.vocalsOn) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("導唱", color = TextDim, fontSize = 13.sp)
+        Slider(
+            value = s.guide, onValueChange = vm::setGuide, valueRange = 0f..1f,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+        )
+        Text(if (s.guide == 0f) "關" else "${Math.round(s.guide * 100)}%", color = TextDim, fontSize = 13.sp, modifier = Modifier.width(40.dp))
     }
 }
 

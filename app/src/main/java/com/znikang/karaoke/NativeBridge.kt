@@ -31,6 +31,10 @@ object NativeBridge {
     external fun setStemGain(handle: Long, stem: Int, gain: Float)
     external fun setStemMute(handle: Long, stem: Int, muted: Boolean)
     external fun setMasterGain(handle: Long, gain: Float)
+    /** 升降 Key in semitones (-12..12), tempo unchanged. */
+    external fun setTranspose(handle: Long, semitones: Float)
+    /** 速度 (1 = normal), key unchanged. */
+    external fun setTempo(handle: Long, rate: Float)
 
     /** out = [positionSec, durationSec, playing, peak, loaded] */
     external fun getState(handle: Long, out: FloatArray)
