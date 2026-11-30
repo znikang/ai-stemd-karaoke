@@ -320,7 +320,7 @@ private val SPRITES = listOf(
 class AnimalImages(
     val images: List<ImageBitmap>,
     val heights: List<Float>,
-    val walker: LottieDrawable? = null,
+    val walkers: List<Pair<LottieDrawable, LottieFrame>> = emptyList(),
     val dancer: LottieDrawable? = null,
 )
 
@@ -329,16 +329,29 @@ fun rememberAnimalImages(): AnimalImages {
     val context = LocalContext.current
     fun load(id: Int) = runCatching { LottieCompositionFactory.fromRawResSync(context, id).value }.getOrNull()
         ?.let { LottieDrawable().apply { composition = it } }
-    val walker = remember { load(R.raw.cat_walk) }
+    val walkers = remember {
+        listOfNotNull(load(R.raw.cat_walk)?.let { it to WALKER }, load(R.raw.cat_walk_black)?.let { it to BLACK_WALKER })
+    }
     val dancer = remember { load(R.raw.cat_dance) }
-    return AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height }, walker, dancer)
+    return AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height }, walkers, dancer)
 }
 
-/** Where a Lottie character is in its 200-wide picture: height (ear tips to paws), middle, where the paws stand. */
-private class LottieFrame(val height: Float, val cx: Float, val foot: Float)
+/**
+ * Where a Lottie character is in its picture: [height] ear tips to paws, its
+ * middle [cx] and [width], where the paws stand ([foot]); for walkers how far
+ * a planted paw goes back over one loop ([travel], so they don't slide), and
+ * how long a loop is: [beats] with a song, [seconds] without.
+ */
+class LottieFrame(
+    val height: Float, val cx: Float, val foot: Float,
+    val width: Float = 0f, val travel: Float = 0f, val beats: Float = 4f, val seconds: Float = 2f,
+)
 
-/** res/raw/cat_walk.json (tools/lottie/cat_walk.py): facing right, 48 frames = 2 strides = 4 steps. */
-private val WALKER = LottieFrame(119f, 104f, 149f)
+/** res/raw/cat_walk.json (tools/lottie/cat_walk.py): facing right, 48 frames = 4 steps. */
+private val WALKER = LottieFrame(119f, 104f, 149f, width = 162f, travel = 127f)
+
+/** res/raw/cat_walk_black.json (third_party/lottie): facing right, 60 frames = 4 steps, a planted paw goes back 8.7 px a frame. */
+private val BLACK_WALKER = LottieFrame(424f, 552f, 648f, width = 869f, travel = 522f, seconds = 2.4f)
 
 /** res/raw/cat_dance.json (tools/lottie/cat_dance.py): facing us, 96 frames = 4 beats (one bar). */
 private val DANCER = LottieFrame(151f, 100f, 179f)
@@ -411,21 +424,22 @@ private fun DrawScope.drawAnimals(t: Float, p: Pulse, set: AnimalImages) {
     val first = floor((clock - (if (onBeat) 260.0 else 60.0)) / interval).toInt()
     val last = floor(clock / interval).toInt()
     for (k in first..last) {
-        val walker = set.walker
-        if (walker != null && rnd(k, 9) < 0.35f) {
-            // The walking cat: a step on every beat (2 beats a stride), else 1 stride a second.
-            val hgt = unit * (0.95f + 0.15f * rnd(k, 2))
-            val wid = hgt * 1.4f
+        if (set.walkers.isNotEmpty() && rnd(k, 9) < 0.35f) {
+            // A walking cat: a step on every beat (a loop = 4 beats), else at its own pace; moves as far as its paws push.
+            val (d, f) = set.walkers[(rnd(k, 10) * set.walkers.size).toInt().coerceIn(0, set.walkers.size - 1)]
+            val hgt = unit * (if (f === BLACK_WALKER) 0.85f else 1f) * (0.95f + 0.15f * rnd(k, 2))
+            val sc = hgt / f.height
+            val wid = f.width * sc
             val dir = if (rnd(k, 3) < 0.5f) 1f else -1f
             val age = clock - k * interval
             if (age < 0) continue
-            val strides = if (onBeat) age / 2.0 else age
-            val travelled = (strides * wid * 0.38).toFloat() - wid
-            if (travelled > w + wid) continue
+            val loops = if (onBeat) age / f.beats else age / f.seconds
+            val travelled = (loops * f.travel * sc).toFloat() - wid / 2
+            if (travelled > w + wid / 2) continue
             val cx = if (dir > 0) travelled else w - travelled
             val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.035f
-            val loop = (strides / 2.0 + rnd(k, 8)).let { (it - floor(it)).toFloat() }
-            drawLottie(walker, WALKER, loop, cx, footY, hgt, dir)
+            val loop = (loops + rnd(k, 8)).let { (it - floor(it)).toFloat() }
+            drawLottie(d, f, loop, cx, footY, hgt, dir)
             continue
         }
         val i = (rnd(k, 5) * set.images.size).toInt().coerceIn(0, set.images.size - 1)
