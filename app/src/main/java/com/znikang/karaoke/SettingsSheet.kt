@@ -21,8 +21,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +38,10 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
     val test by vm.npuTest.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshNpu() }  // the CPU fallback may have switched it off
 
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding(),
@@ -49,6 +55,7 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             )
             if (!NpuTester.supported()) {
                 Text("這支手機沒有支援的 NPU（需要 Qualcomm Snapdragon），用 CPU 分離。", color = TextMain, fontSize = 14.sp)
+                Text("版本：$version", color = TextDim, fontSize = 12.sp)
                 Spacer(Modifier.height(24.dp))
                 return@Column
             }
@@ -69,6 +76,8 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
                 }
             }
             for (l in test.lines) Text("・$l", color = TextDim, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("版本：$version", color = TextDim, fontSize = 12.sp)
             Spacer(Modifier.height(24.dp))
         }
     }
