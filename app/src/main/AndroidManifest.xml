@@ -18,6 +18,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
+        <!-- FastRPC to the Hexagon DSP, needed by the QNN (NPU) backend. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+
         <!-- configChanges: rotating or unfolding must not interrupt the song. -->
         <activity
             android:name=".MainActivity"
@@ -31,9 +34,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Own process: if separation crashes (NPU driver) or runs out of
+             memory, the song that is playing keeps playing. -->
         <service
             android:name=".SeparationService"
             android:exported="false"
+            android:process=":separation"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+
+        <!-- NPU test, one probe per process (as in StemDJ). -->
+        <service
+            android:name=".NpuProbeService"
+            android:exported="false"
+            android:process=":npuprobe" />
     </application>
 </manifest>

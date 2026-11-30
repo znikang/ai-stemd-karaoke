@@ -1,8 +1,10 @@
 // JNI bridge for com.znikang.karaoke.NativeBridge.
 // One deck of StemDJ's engine plays the song: stem 0 = accompaniment (or the
 // original before separation), stem 1 = vocals once separated.
-// Separation: htdemucs (ONNX Runtime, CPU) -> 4 stems -> drums + bass + other
-// mixed into instrumental.wav, vocals.wav kept.
+// Separation: htdemucs (ONNX Runtime: CPU, or a hybrid NPU/CPU plan found by
+// the NPU test) -> 4 stems -> drums + bass + other mixed into
+// instrumental.wav, vocals.wav kept. Separation and NPU probes run in their own
+// processes (Qualcomm's FastRPC aborts the process when the DSP fails).
 #include <android/log.h>
 #include <jni.h>
 
@@ -10,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -39,6 +42,9 @@ struct Native {
     std::mutex sepMutex;      // one separation at a time
     std::unique_ptr<OnnxBackend> onnx;
     std::string onnxPath;
+    std::string onnxConfig;   // "" = CPU, else the QNN options + stemdj_* keys
+    std::string cacheDir;     // compiled NPU graphs, probe log
+    std::string qnnPluginPath;  // libonnxruntime_providers_qnn.so (arm64 builds only)
     std::atomic<bool> cancel{false};
     Native() {
         player.engine()->setCrossfader(0.0f);  // deck A only
@@ -55,6 +61,64 @@ std::string str(JNIEnv* env, jstring s) {
     std::string r(c);
     env->ReleaseStringUTFChars(s, c);
     return r;
+}
+
+int workerCores() {
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    return cores > 3 ? cores - 2 : 1;  // leave cores for audio and UI
+}
+
+// "k=v;k=v" -> pairs (QNN provider options chosen by the NPU test).
+std::vector<std::pair<std::string, std::string>> parseOptions(const std::string& s) {
+    std::vector<std::pair<std::string, std::string>> out;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t end = s.find(';', pos);
+        if (end == std::string::npos) end = s.size();
+        const std::string item = s.substr(pos, end - pos);
+        const size_t eq = item.find('=');
+        if (eq != std::string::npos && eq > 0) out.emplace_back(item.substr(0, eq), item.substr(eq + 1));
+        pos = end + 1;
+    }
+    return out;
+}
+
+// Our own keys out of the QNN options (same keys as StemDJ):
+//   stemdj_npu_parts=4,5,6 -> parts on the NPU (the rest on the CPU; -1 = none)
+//   stemdj_only_part=2     -> probe: compile just this part
+void applyStemdjKeys(OnnxOptions& o, int* onlyPart) {
+    std::vector<std::pair<std::string, std::string>> rest;
+    for (auto& kv : o.qnnOptions) {
+        if (kv.first == "stemdj_npu_parts") {
+            size_t pos = 0;
+            const std::string& v = kv.second;
+            while (pos < v.size()) {
+                size_t end = v.find(',', pos);
+                if (end == std::string::npos) end = v.size();
+                if (end > pos) o.npuParts.push_back(std::atoi(v.substr(pos, end - pos).c_str()));
+                pos = end + 1;
+            }
+            if (o.npuParts.empty()) o.npuParts.push_back(-1);
+        } else if (kv.first == "stemdj_only_part") {
+            if (onlyPart) *onlyPart = std::atoi(kv.second.c_str());
+        } else if (kv.first.rfind("stemdj_", 0) == 0) {
+            // app-level keys: never pass them to QNN
+        } else {
+            rest.push_back(kv);
+        }
+    }
+    o.qnnOptions = rest;
+}
+
+OnnxOptions npuOptions(Native* n, const std::string& config, int* onlyPart) {
+    OnnxOptions o;
+    o.intraOpThreads = workerCores();
+    o.useNpu = true;
+    o.qnnOptions = parseOptions(config);
+    applyStemdjKeys(o, onlyPart);
+    o.qnnPluginPath = n->qnnPluginPath;
+    o.cacheDir = n->cacheDir;
+    return o;
 }
 
 jstring jstr(JNIEnv* env, const std::string& s) { return s.empty() ? nullptr : env->NewStringUTF(s.c_str()); }
@@ -151,29 +215,116 @@ FN(void, getState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
 
 // ------------------------------------------------------------------ separation
 
-// Loads htdemucs (ONNX, CPU). Returns null on success, else an error message.
-FN(jstring, loadModel)(JNIEnv* env, jobject, jlong h, jstring path) {
+// Where compiled NPU graphs are cached, and where the QNN skel libraries live
+// (the Hexagon DSP loads them via ADSP_LIBRARY_PATH). Call once per process.
+FN(void, setPaths)(JNIEnv* env, jobject, jlong h, jstring cacheDir, jstring nativeLibDir) {
+    Native* n = N(h);
+    n->cacheDir = str(env, cacheDir);
+    const std::string libDir = str(env, nativeLibDir);
+    const std::string plugin = libDir + "/libonnxruntime_providers_qnn.so";
+    if (FILE* f = std::fopen(plugin.c_str(), "rb")) {  // only packaged on arm64
+        std::fclose(f);
+        n->qnnPluginPath = plugin;
+    }
+    const std::string adsp = libDir + ";/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";
+    setenv("ADSP_LIBRARY_PATH", adsp.c_str(), 1);
+}
+
+// Loads htdemucs. npuConfig "" = CPU, else the plan saved by the NPU test.
+// Returns null on success, else an error message.
+FN(jstring, loadModel)(JNIEnv* env, jobject, jlong h, jstring path, jstring npuConfig) {
     Native* n = N(h);
     std::lock_guard<std::mutex> g(n->sepMutex);
     const std::string p = str(env, path);
-    if (n->onnx && n->onnx->isLoaded() && n->onnxPath == p) return nullptr;
+    const std::string cfg = str(env, npuConfig);
+    if (n->onnx && n->onnx->isLoaded() && n->onnxPath == p && n->onnxConfig == cfg) return nullptr;
     n->onnx.reset();
-    const int cores = static_cast<int>(std::thread::hardware_concurrency());
     OnnxOptions o;
-    o.intraOpThreads = cores > 3 ? cores - 2 : 1;  // leave cores for audio and UI
+    if (cfg.empty()) {
+        o.intraOpThreads = workerCores();
+    } else {
+        o = npuOptions(n, cfg, nullptr);
+        if (!n->cacheDir.empty()) o.logFile = n->cacheDir + "/ort_log.txt";
+    }
     std::string err;
     try {
         auto b = std::make_unique<OnnxBackend>();
-        if (!b->load(p, o, &err)) {
-            LOGE("loadModel failed: %s", err.c_str());
-            return env->NewStringUTF(("模型載入失敗: " + err).c_str());
-        }
+        const bool ok = b->load(p, o, &err);
+        LOGI("loadModel[%s]:\n%s", cfg.empty() ? "cpu" : "npu", b->diagnostics().c_str());
+        if (!ok) return env->NewStringUTF(("模型載入失敗: " + err).c_str());
         n->onnx = std::move(b);
         n->onnxPath = p;
+        n->onnxConfig = cfg;
     } catch (const std::bad_alloc&) {
         return env->NewStringUTF("載入模型時記憶體不足");
     }
     return nullptr;
+}
+
+// True if the loaded model really runs (partly) on the NPU.
+FN(jboolean, npuActive)(JNIEnv*, jobject, jlong h) {
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->sepMutex);
+    return n->onnx && n->onnx->npuActive();
+}
+
+// NPU probe, in the isolated :npuprobe process. With stemdj_only_part=<i>:
+// compiles (and caches) that part only. Otherwise loads the plan and separates
+// 10 s of noise. First line: "RESULT npu=<0|1> load=<s> infer=<s>" or "RESULT error=...".
+FN(jstring, probeNpu)(JNIEnv* env, jobject, jlong h, jstring modelPath, jstring config) {
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->sepMutex);
+    int onlyPart = -1;
+    OnnxOptions o = npuOptions(n, str(env, config), &onlyPart);
+    o.useContextCache = true;
+    if (!n->cacheDir.empty()) o.logFile = n->cacheDir + "/probe_log.txt";
+    if (onlyPart >= 0) {
+        std::string r = OnnxBackend::probePart(str(env, modelPath), onlyPart, o);
+        LOGI("probePart: %s", r.substr(0, r.find('\n')).c_str());
+        return env->NewStringUTF(r.c_str());
+    }
+    std::string out;
+    try {
+        OnnxBackend b;
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = b.load(str(env, modelPath), o, &err);
+        const double loadS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (!ok) {
+            out = "RESULT error=" + err + "\n";
+        } else {
+            const int64_t len = 441000;  // 10 s at 44.1 kHz
+            std::vector<float> L(len), R(len), res(static_cast<size_t>(b.numStems()) * 2 * len);
+            uint32_t x = 12345;
+            for (int64_t i = 0; i < len; ++i) {
+                x = x * 1664525u + 1013904223u;
+                L[i] = R[i] = (static_cast<float>(x >> 8) / 16777216.0f - 0.5f) * 0.2f;
+            }
+            const auto t1 = std::chrono::steady_clock::now();
+            b.process(L.data(), R.data(), len, res.data(), nullptr);
+            const double inferS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "RESULT npu=%d load=%.1f infer=%.2f\n", b.npuActive() ? 1 : 0, loadS, inferS);
+            out = buf;
+        }
+        out += b.diagnostics();
+    } catch (const std::exception& e) {
+        out = std::string("RESULT error=") + e.what() + "\n";
+    }
+    LOGI("probeNpu: %s", out.substr(0, out.find('\n')).c_str());
+    return env->NewStringUTF(out.c_str());
+}
+
+// Tiny-model "is the NPU reachable at all?" check (isolated :npuprobe process).
+FN(jstring, probeTiny)(JNIEnv* env, jobject, jlong h, jstring modelPath) {
+    Native* n = N(h);
+    OnnxOptions o;
+    o.useNpu = true;
+    o.qnnPluginPath = n->qnnPluginPath;
+    if (!n->cacheDir.empty()) o.logFile = n->cacheDir + "/probe_log.txt";
+    std::string out = OnnxBackend::probeTiny(str(env, modelPath), o);
+    if (n->qnnPluginPath.empty()) out += "(no QNN plugin in this build/ABI)\n";
+    return env->NewStringUTF(out.c_str());
 }
 
 // Blocking (background thread): inWav -> <outDir>/instrumental.wav + vocals.wav.

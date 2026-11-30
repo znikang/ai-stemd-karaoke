@@ -4,15 +4,32 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// ONNX Runtime native library (keep in sync with ORT_VERSION in CMakeLists.txt).
+// ONNX Runtime native libs (keep in sync with ORT_VERSION in CMakeLists.txt),
+// as in StemDJ: plain ORT for all ABIs; on arm64 the NPU comes from Qualcomm's
+// QNN plugin execution provider plus the QNN runtime (HTP backend).
 val ortVersion = "1.32.0"
+val qnnPluginVersion = "2.8.0"  // com.qualcomm.qti:onnxruntime-android-qnn (plugin EP)
+val qnnVersion = "2.52.0"       // com.qualcomm.qti:qnn-runtime
 val ortNative: Configuration by configurations.creating { isTransitive = false }
 val ortJniDir = layout.buildDirectory.dir("ortJniLibs")
 
 val extractOrtNative by tasks.registering(Sync::class) {
     into(ortJniDir)
-    from({ ortNative.map { zipTree(it) } }) {
+    from({ ortNative.filter { it.name.startsWith("onnxruntime-android-$ortVersion") }.map { zipTree(it) } }) {
         include("jni/arm64-v8a/libonnxruntime.so", "jni/x86_64/libonnxruntime.so")
+    }
+    from({ ortNative.filter { it.name.startsWith("onnxruntime-android-qnn") }.map { zipTree(it) } }) {
+        include("jni/arm64-v8a/libonnxruntime_providers_qnn.so")
+    }
+    from({ ortNative.filter { it.name.startsWith("qnn-runtime") }.map { zipTree(it) } }) {
+        // HTP (NPU) backend only, for Hexagon v73+ (Snapdragon 8 Gen 2 and newer).
+        include(
+            "jni/arm64-v8a/libQnnHtp.so",
+            "jni/arm64-v8a/libQnnHtpPrepare.so",
+            "jni/arm64-v8a/libQnnSystem.so",
+            "jni/arm64-v8a/libQnnHtpV7*",
+            "jni/arm64-v8a/libQnnHtpV8*",
+        )
     }
     eachFile { path = path.removePrefix("jni/") }
     includeEmptyDirs = false
@@ -85,6 +102,9 @@ android {
 
     packaging {
         jniLibs {
+            // Extract .so files on install: the Hexagon DSP loads the QNN skel
+            // libraries by path (ADSP_LIBRARY_PATH), not from the APK.
+            useLegacyPackaging = true
             // AGP may also pick up the .so CMake links against (same file).
             pickFirsts += "**/libonnxruntime.so"
         }
@@ -108,6 +128,8 @@ android {
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
     ortNative("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion@aar")
+    ortNative("com.qualcomm.qti:onnxruntime-android-qnn:$qnnPluginVersion@aar")
+    ortNative("com.qualcomm.qti:qnn-runtime:$qnnVersion@aar")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")

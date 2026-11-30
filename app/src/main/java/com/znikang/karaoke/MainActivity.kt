@@ -99,6 +99,9 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         ) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    var settings by remember { mutableStateOf(false) }
+    val onSettings = { settings = true }
+
     KeepScreenOn(s.playing)
     MaterialTheme(colorScheme = Colors) {
         // Decided by the window we actually get, not the Configuration: on a
@@ -107,14 +110,16 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
             val wide = maxWidth > maxHeight || maxWidth >= 600.dp
             Immersive(wide)
-            if (wide) WideLayout(s, vm, onPick) else PortraitLayout(s, vm, onPick)
+            if (wide) WideLayout(s, vm, onPick, onSettings) else PortraitLayout(s, vm, onPick, onSettings)
         }
+        // Kept out of the floating controls, which hide themselves while singing.
+        if (settings) SettingsSheet(vm) { settings = false }
     }
 }
 
 /** 手機直式: stage on top, controls below. */
 @Composable
-private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Stage(s, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         Spacer(Modifier.height(16.dp))
@@ -129,14 +134,14 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
             Spacer(Modifier.height(16.dp))
             TransportButtons(s, vm)
             Spacer(Modifier.height(16.dp))
-            SongButtons(s, vm, onPick)
+            SongButtons(s, vm, onPick, onSettings)
         }
     }
 }
 
 /** 橫式／折疊機打開: full-screen stage, controls float on top (tap to show / hide). */
 @Composable
-private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
     // Hide the controls a few seconds after the last tap while singing.
     LaunchedEffect(controls, s.playing) {
@@ -175,7 +180,7 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TransportButtons(s, vm)
                     Spacer(Modifier.weight(1f))
-                    SongButtons(s, vm, onPick)
+                    SongButtons(s, vm, onPick, onSettings)
                 }
             }
         }
@@ -206,7 +211,7 @@ private fun StatusLine(s: KaraokeState, vm: KaraokeViewModel) {
                 TextButton(onClick = vm::retrySeparation) { Text("重新分離") }
             }
             is SepState.Done -> if (s.hasVocalStem) {
-                Text("人聲／伴奏已分好（${sep.seconds.toInt()} 秒）", color = TextDim, fontSize = 13.sp)
+                Text("人聲／伴奏已分好（${sep.seconds.toInt()} 秒${if (sep.npu) "，NPU" else ""}）", color = TextDim, fontSize = 13.sp)
             }
             null -> {}
         }
@@ -251,7 +256,7 @@ private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
 
 /** 原唱／伴唱 and 點歌. */
 @Composable
-private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
     val ready = s.status == KaraokeState.Status.Ready
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         // 原唱／伴唱 needs the vocals stem (after separation).
@@ -265,6 +270,7 @@ private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Uni
             )
         }
         Button(onClick = onPick, enabled = s.status != KaraokeState.Status.Loading) { Text("點歌") }
+        TextButton(onClick = onSettings) { Text("設定") }
     }
 }
 

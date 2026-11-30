@@ -32,6 +32,9 @@ data class KaraokeState(
     enum class Status { Empty, Loading, Ready, Error }
 }
 
+/** 設定 → NPU. */
+data class NpuSettings(val hasPlan: Boolean = false, val useNpu: Boolean = true, val summary: String? = null)
+
 class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private val handle = App.instance.native
     private var streamOpen = false
@@ -39,7 +42,16 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(KaraokeState())
     val state: StateFlow<KaraokeState> = _state
 
+    val npuTest = NpuTester(app, viewModelScope)
+    private val _npu = MutableStateFlow(NpuSettings())
+    val npu: StateFlow<NpuSettings> = _npu
+
     init {
+        refreshNpu()
+        viewModelScope.launch {
+            var wasRunning = false
+            npuTest.state.collect { if (wasRunning && !it.running) refreshNpu(); wasRunning = it.running }
+        }
         // Engine state for the UI, and freeing tracks the audio thread let go of.
         viewModelScope.launch {
             val v = FloatArray(5)
@@ -165,6 +177,16 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     fun retrySeparation() {
         val key = songKey ?: return
         SeparationService.enqueue(getApplication(), key, _state.value.title)
+    }
+
+    fun refreshNpu() {
+        val c = getApplication<Application>()
+        _npu.value = NpuSettings(Settings.npuConfig(c) != null, Settings.useNpu(c), Settings.npuSummary(c))
+    }
+
+    fun setUseNpu(on: Boolean) {
+        Settings.setUseNpu(getApplication(), on)
+        refreshNpu()
     }
 
     override fun onCleared() {

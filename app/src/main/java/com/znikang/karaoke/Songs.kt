@@ -28,7 +28,7 @@ object Songs {
         return manifest
     }
 
-    private fun ensureAsset(c: Context, asset: String): File {
+    fun ensureAsset(c: Context, asset: String): File {
         val dir = File(c.filesDir, "models").apply { mkdirs() }
         val target = File(dir, asset)
         val expected = try {

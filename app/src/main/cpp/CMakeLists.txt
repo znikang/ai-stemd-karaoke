@@ -20,7 +20,8 @@ FetchContent_MakeAvailable(demucs_cpp)
 
 # ---------------------------------------------------------------- ONNX Runtime
 # Headers + libonnxruntime.so from the official AAR. Keep ORT_VERSION in sync
-# with app/build.gradle.kts (which packages the .so). CPU only for now.
+# with app/build.gradle.kts (which packages the .so). The NPU (QNN) is a plugin
+# execution provider loaded at runtime, not linked here.
 set(ORT_VERSION 1.32.0)
 set(ORT_ARTIFACT onnxruntime-android)
 set(ORT_DIR ${CMAKE_BINARY_DIR}/${ORT_ARTIFACT}-${ORT_VERSION})

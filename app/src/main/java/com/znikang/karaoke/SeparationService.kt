@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -30,25 +32,70 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface SepState {
-    data class Running(val stage: String, val progress: Float) : SepState
-    data class Done(val seconds: Float) : SepState
+    data class Running(val stage: String, val progress: Float, val npu: Boolean = false) : SepState
+    data class Done(val seconds: Float, val npu: Boolean = false) : SepState
     data class Failed(val message: String) : SepState
 }
 
-/** Separation progress per song key, observed by the screen. */
+/**
+ * Separation progress per song key, in the main process. The service runs in
+ * its own process (":separation") and sends every change as a broadcast;
+ * [listen] (from App, main process only) turns them back into states.
+ */
 object SeparationStatus {
     private val _states = MutableStateFlow<Map<String, SepState>>(emptyMap())
     val states: StateFlow<Map<String, SepState>> = _states
-    fun set(key: String, s: SepState) = _states.update { it + (key to s) }
+    private val updated = ConcurrentHashMap<String, Long>()
+    val titles = ConcurrentHashMap<String, String>()
+
+    fun set(key: String, s: SepState) {
+        updated[key] = SystemClock.elapsedRealtime()
+        _states.update { it + (key to s) }
+    }
+
+    fun lastUpdate(key: String): Long = updated[key] ?: 0L
+
+    const val ACTION = "com.znikang.karaoke.SEPARATION_STATUS"
+
+    /** Service side: publish [s] for [key] to the main process. */
+    fun send(context: Context, key: String, s: SepState) {
+        val i = Intent(ACTION).setPackage(context.packageName).putExtra("key", key)
+        when (s) {
+            is SepState.Running -> i.putExtra("type", "running").putExtra("stage", s.stage)
+                .putExtra("progress", s.progress).putExtra("npu", s.npu)
+            is SepState.Done -> i.putExtra("type", "done").putExtra("seconds", s.seconds).putExtra("npu", s.npu)
+            is SepState.Failed -> i.putExtra("type", "failed").putExtra("message", s.message)
+        }
+        context.sendBroadcast(i)
+    }
+
+    /** Main process: receive the service's broadcasts. */
+    fun listen(context: Context) {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val key = i.getStringExtra("key") ?: return
+                val s = when (i.getStringExtra("type")) {
+                    "running" -> SepState.Running(i.getStringExtra("stage") ?: "", i.getFloatExtra("progress", 0f), i.getBooleanExtra("npu", false))
+                    "done" -> SepState.Done(i.getFloatExtra("seconds", 0f), i.getBooleanExtra("npu", false))
+                    else -> SepState.Failed(i.getStringExtra("message") ?: "")
+                }
+                set(key, s)
+            }
+        }
+        ContextCompat.registerReceiver(context, r, IntentFilter(ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
 }
 
 /**
  * Splits a song into 伴奏 + 人聲 on the phone, as a foreground service so it
  * keeps going with the screen off or another app in front. One at a time.
+ * Runs in its own process (":separation"): if the NPU driver aborts it, or it
+ * runs out of memory, the song that is playing keeps playing.
  */
 class SeparationService : Service() {
 
-    private data class Job(val key: String, val title: String)
+    /** [npuConfig] "" = CPU (passed in by the main process, which owns the settings). */
+    private data class Job(val key: String, val title: String, val npuConfig: String)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val queue = Channel<Job>(Channel.UNLIMITED)
@@ -59,6 +106,7 @@ class SeparationService : Service() {
     @Volatile private var lastStartId = 0
     private val pending = AtomicInteger(0)
     private var lastPct = -1
+    private var lastStage = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,7 +129,7 @@ class SeparationService : Service() {
             val key = intent.getStringExtra(EXTRA_KEY)
             if (key != null && key != current && key in queued) {
                 cancelled.add(key)
-                SeparationStatus.set(key, SepState.Failed("已取消"))
+                SeparationStatus.send(this, key, SepState.Failed("已取消"))
             } else {
                 cancelRequested.set(true)
                 NativeBridge.cancelSeparation(App.instance.native)
@@ -91,7 +139,7 @@ class SeparationService : Service() {
         }
         val key = intent?.getStringExtra(EXTRA_KEY)
         if (!goForeground(notification("準備中…", 0f))) {
-            key?.let { SeparationStatus.set(it, SepState.Failed("系統不允許背景分離")) }
+            key?.let { SeparationStatus.send(this, it, SepState.Failed("系統不允許背景分離")) }
             if (pending.get() == 0) stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -102,8 +150,8 @@ class SeparationService : Service() {
         pending.incrementAndGet()
         cancelled.remove(key)
         queued.add(key)
-        SeparationStatus.set(key, SepState.Running("排隊中", 0f))
-        queue.trySend(Job(key, intent.getStringExtra(EXTRA_TITLE) ?: ""))
+        SeparationStatus.send(this, key, SepState.Running("排隊中", 0f))
+        queue.trySend(Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: ""))
         return START_NOT_STICKY
     }
 
@@ -112,39 +160,43 @@ class SeparationService : Service() {
         cancelRequested.set(false)
         current = job.key
         lastPct = -1
+        lastStage = ""
         val wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Karaoke:separation")
         wakeLock.acquire(60 * 60 * 1000L)
         val t0 = SystemClock.elapsedRealtime()
 
+        var npu = false
         fun report(stage: String, p: Float) {
-            SeparationStatus.set(job.key, SepState.Running(stage, p))
             val pct = (p * 100).toInt()
-            if (pct != lastPct) {
-                lastPct = pct
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$stage $pct%", p))
-            }
+            if (pct == lastPct && stage == lastStage) return
+            lastPct = pct
+            lastStage = stage
+            SeparationStatus.send(this, job.key, SepState.Running(stage, p, npu))
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$stage $pct%", p))
         }
 
         try {
-            report("載入模型", 0f)
+            report(if (job.npuConfig.isEmpty()) "載入模型" else "載入模型（NPU）", 0f)
             val model = Songs.ensureModel(this)
-            NativeBridge.loadModel(app.native, model.path)?.let { error(it) }
+            NativeBridge.loadModel(app.native, model.path, job.npuConfig)?.let { error(it) }
+            npu = NativeBridge.npuActive(app.native)
             if (cancelRequested.get()) throw InterruptedException()
             val original = Songs.original(this, job.key)
             if (!original.isFile) error("找不到原曲檔")
+            val stage = if (npu) "分離人聲 · NPU" else "分離人聲"
             val err = NativeBridge.separate(app.native, original.path, Songs.dir(this, job.key).path, ProgressListener { p ->
-                report("分離人聲", p)
+                report(stage, p)
             })
-            when (err) {
-                null -> SeparationStatus.set(job.key, SepState.Done((SystemClock.elapsedRealtime() - t0) / 1000f))
-                "cancelled" -> SeparationStatus.set(job.key, SepState.Failed("已取消"))
-                else -> SeparationStatus.set(job.key, SepState.Failed(err))
-            }
+            SeparationStatus.send(this, job.key, when (err) {
+                null -> SepState.Done((SystemClock.elapsedRealtime() - t0) / 1000f, npu)
+                "cancelled" -> SepState.Failed("已取消")
+                else -> SepState.Failed(err)
+            })
         } catch (e: InterruptedException) {
-            SeparationStatus.set(job.key, SepState.Failed("已取消"))
+            SeparationStatus.send(this, job.key, SepState.Failed("已取消"))
         } catch (e: Exception) {
-            SeparationStatus.set(job.key, SepState.Failed(e.message ?: e.javaClass.simpleName))
+            SeparationStatus.send(this, job.key, SepState.Failed(e.message ?: e.javaClass.simpleName))
         } finally {
             current = null
             if (wakeLock.isHeld) wakeLock.release()
@@ -222,11 +274,16 @@ class SeparationService : Service() {
         private const val ACTION_CANCEL = "com.znikang.karaoke.CANCEL"
         private const val EXTRA_KEY = "key"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_NPU = "npu"
 
+        /** Main process: queue [key]; it is separated with the current NPU/CPU setting. */
         fun enqueue(context: Context, key: String, title: String) {
+            SeparationStatus.titles[key] = title
+            SeparationStatus.set(key, SepState.Running("排隊中", 0f))
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title),
+                Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
+                    .putExtra(EXTRA_NPU, Settings.separationConfig(context)),
             )
         }
 

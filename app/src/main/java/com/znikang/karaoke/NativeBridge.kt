@@ -35,10 +35,19 @@ object NativeBridge {
     /** out = [positionSec, durationSec, playing, peak, loaded] */
     external fun getState(handle: Long, out: FloatArray)
 
-    // --- separation (blocking: background thread) ---
-    /** htdemucs parts manifest (ONNX, CPU). @return null on success, else an error. */
-    external fun loadModel(handle: Long, manifestPath: String): String?
+    // --- separation (blocking: background thread; runs in the :separation process) ---
+    /** NPU graph cache dir + the app's native lib dir (QNN skel libs for the DSP). Once per process. */
+    external fun setPaths(handle: Long, cacheDir: String, nativeLibDir: String)
+    /** htdemucs parts manifest; [npuConfig] "" = CPU, else the plan from the NPU test. @return null or an error. */
+    external fun loadModel(handle: Long, manifestPath: String, npuConfig: String): String?
+    /** True if the loaded model really runs (partly) on the NPU. */
+    external fun npuActive(handle: Long): Boolean
     /** inWav -> outDir/instrumental.wav + outDir/vocals.wav. @return null, "cancelled" or an error. */
     external fun separate(handle: Long, inWav: String, outDir: String, listener: ProgressListener?): String?
     external fun cancelSeparation(handle: Long)
+
+    // --- NPU test: only in the :npuprobe process (a DSP failure aborts the process) ---
+    /** First line "RESULT npu=… load=… infer=…" or "RESULT error=…". */
+    external fun probeNpu(handle: Long, manifestPath: String, config: String): String
+    external fun probeTiny(handle: Long, modelPath: String): String
 }

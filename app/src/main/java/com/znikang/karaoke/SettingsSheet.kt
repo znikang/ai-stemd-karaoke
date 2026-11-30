@@ -1,0 +1,70 @@
+package com.znikang.karaoke
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+/** 設定: NPU acceleration for separating vocals. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
+    val npu by vm.npu.collectAsStateWithLifecycle()
+    val test by vm.npuTest.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshNpu() }  // the CPU fallback may have switched it off
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("分離人聲：NPU 加速", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "用手機的 NPU 分離人聲，點歌後能更快唱伴唱。第一次要先測試（約 5～20 分鐘，"
+                    + "測試在另一個程序裡跑，就算 NPU 出錯也不會影響播放）。NPU 分離中途出錯會自動改用 CPU。",
+                color = TextDim, fontSize = 13.sp,
+            )
+            Text(npu.summary ?: "還沒測試", color = TextMain, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("用 NPU 分離", color = TextMain, modifier = Modifier.weight(1f))
+                Switch(checked = npu.hasPlan && npu.useNpu, onCheckedChange = vm::setUseNpu, enabled = npu.hasPlan)
+            }
+            if (test.running) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.padding(end = 12.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp)
+                    Text(test.step, color = TextDim, fontSize = 13.sp)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.npuTest.run() }) { Text(if (npu.summary == null) "測試 NPU" else "重新測試") }
+                    TextButton(onClick = { vm.npuTest.run(fullScan = true) }) { Text("逐塊重測（很慢）") }
+                }
+            }
+            for (l in test.lines) Text("・$l", color = TextDim, fontSize = 13.sp)
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}

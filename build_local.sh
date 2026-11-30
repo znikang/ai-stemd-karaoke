@@ -12,6 +12,7 @@ mkdir -p "$A"
 REL=https://github.com/znikang/ai-stemdj/releases/download/models
 get() { [ -s "$A/$1" ] || { echo "下載 $1"; curl -fL --retry 3 -o "$A/$1" "$2"; }; }
 get htdemucs_parts.txt "$REL/htdemucs_parts.txt"
+get tiny_npu_check.onnx "$REL/tiny_npu_check.onnx"   # "is the NPU reachable?" check
 for p in $(grep '^part ' "$A/htdemucs_parts.txt" | cut -d' ' -f2); do get "$p" "$REL/$p"; done
 
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
