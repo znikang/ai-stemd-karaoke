@@ -59,7 +59,7 @@ fun DrawScope.drawCatSilhouettes(t: Float, level: Float) {
 
 private const val STRIDE = 0.42f   // body lengths per step cycle
 private const val STANCE = 0.6f    // share of the cycle a paw is on the ground
-private const val HIP = -0.44f     // hip / shoulder height
+private const val HIP = -0.47f     // hip / shoulder height
 
 private class Leg(val x: Float, val front: Boolean, val offset: Float, val far: Boolean)
 
@@ -78,38 +78,39 @@ private fun DrawScope.walkingCat(foot: Offset, l: Float, phase: Float, dir: Floa
         // Tail.
         val sw = sin(tail) * 0.07f
         val tp = Path().apply {
-            moveTo(p(-0.5f, -0.6f + bob).x, p(-0.5f, -0.6f + bob).y)
-            cubicTo(p(-0.74f, -0.62f).x, p(-0.74f, -0.62f).y, p(-0.84f, -0.92f + sw).x, p(-0.84f, -0.92f + sw).y,
-                p(-0.68f + sw, -1.08f + sw).x, p(-0.68f + sw, -1.08f + sw).y)
+            moveTo(p(-0.5f, -0.62f + bob).x, p(-0.5f, -0.62f + bob).y)
+            cubicTo(p(-0.72f, -0.64f).x, p(-0.72f, -0.64f).y, p(-0.8f, -1.0f + sw).x, p(-0.8f, -1.0f + sw).y,
+                p(-0.66f + sw, -1.14f + sw).x, p(-0.66f + sw, -1.14f + sw).y)
+            quadraticTo(p(-0.58f + sw, -1.18f + sw).x, p(-0.58f + sw, -1.18f + sw).y, p(-0.57f + sw, -1.1f + sw).x, p(-0.57f + sw, -1.1f + sw).y)
         }
-        drawPath(tp, ink, style = Stroke(width = 0.065f * l, cap = StrokeCap.Round))
-        // Body, haunch, shoulder.
+        drawPath(tp, ink, style = Stroke(width = 0.05f * l, cap = StrokeCap.Round))
+        // Body (long, a little dip in the back), haunch, shoulder.
         val b = Path().apply {
-            moveTo(p(-0.52f, -0.58f + bob).x, p(-0.52f, -0.58f + bob).y)
-            cubicTo(p(-0.45f, -0.80f + bob).x, p(-0.45f, -0.80f + bob).y, p(0.1f, -0.74f + bob).x, p(0.1f, -0.74f + bob).y, p(0.36f, -0.72f + bob).x, p(0.36f, -0.72f + bob).y)
-            cubicTo(p(0.48f, -0.71f + bob).x, p(0.48f, -0.71f + bob).y, p(0.55f, -0.6f + bob).x, p(0.55f, -0.6f + bob).y, p(0.52f, -0.5f + bob).x, p(0.52f, -0.5f + bob).y)
-            cubicTo(p(0.45f, -0.34f + bob).x, p(0.45f, -0.34f + bob).y, p(0.2f, -0.34f + bob).x, p(0.2f, -0.34f + bob).y, p(0.05f, -0.35f + bob).x, p(0.05f, -0.35f + bob).y)
-            cubicTo(p(-0.2f, -0.35f + bob).x, p(-0.2f, -0.35f + bob).y, p(-0.45f, -0.33f + bob).x, p(-0.45f, -0.33f + bob).y, p(-0.52f, -0.48f + bob).x, p(-0.52f, -0.48f + bob).y)
+            moveTo(p(-0.52f, -0.56f + bob).x, p(-0.52f, -0.56f + bob).y)
+            cubicTo(p(-0.46f, -0.72f + bob).x, p(-0.46f, -0.72f + bob).y, p(0.05f, -0.6f + bob).x, p(0.05f, -0.6f + bob).y, p(0.34f, -0.67f + bob).x, p(0.34f, -0.67f + bob).y)
+            cubicTo(p(0.46f, -0.68f + bob).x, p(0.46f, -0.68f + bob).y, p(0.52f, -0.6f + bob).x, p(0.52f, -0.6f + bob).y, p(0.48f, -0.5f + bob).x, p(0.48f, -0.5f + bob).y)
+            cubicTo(p(0.4f, -0.42f + bob).x, p(0.4f, -0.42f + bob).y, p(0.2f, -0.41f + bob).x, p(0.2f, -0.41f + bob).y, p(0.05f, -0.43f + bob).x, p(0.05f, -0.43f + bob).y)
+            cubicTo(p(-0.2f, -0.43f + bob).x, p(-0.2f, -0.43f + bob).y, p(-0.45f, -0.4f + bob).x, p(-0.45f, -0.4f + bob).y, p(-0.52f, -0.5f + bob).x, p(-0.52f, -0.5f + bob).y)
             close()
         }
         drawPath(b, ink)
-        drawCircle(ink, 0.17f * l, p(-0.36f, -0.52f + bob))
-        drawCircle(ink, 0.13f * l, p(0.38f, -0.55f + bob))
-        // Neck, head, muzzle, ears.
+        drawCircle(ink, 0.14f * l, p(-0.37f, -0.55f + bob))
+        drawCircle(ink, 0.11f * l, p(0.34f, -0.57f + bob))
+
+        // Head: round, flat face (no snout), close to the shoulders, big upright ears.
         val hb = bob + sin(phase * 4 * PI.toFloat() + 1f) * 0.008f
         val neck = Path().apply {
-            moveTo(p(0.26f, -0.6f + bob).x, p(0.26f, -0.6f + bob).y)
-            lineTo(p(0.42f, -0.74f + hb).x, p(0.42f, -0.74f + hb).y)
-            lineTo(p(0.6f, -0.88f + hb).x, p(0.6f, -0.88f + hb).y)
-            lineTo(p(0.7f, -0.72f + hb).x, p(0.7f, -0.72f + hb).y)
-            lineTo(p(0.52f, -0.5f + bob).x, p(0.52f, -0.5f + bob).y)
+            moveTo(p(0.28f, -0.65f + bob).x, p(0.28f, -0.65f + bob).y)
+            lineTo(p(0.46f, -0.8f + hb).x, p(0.46f, -0.8f + hb).y)
+            lineTo(p(0.56f, -0.62f + hb).x, p(0.56f, -0.62f + hb).y)
+            lineTo(p(0.42f, -0.48f + bob).x, p(0.42f, -0.48f + bob).y)
             close()
         }
         drawPath(neck, ink)
-        drawCircle(ink, 0.15f * l, p(0.64f, -0.82f + hb))
-        drawOval(ink, p(0.70f, -0.82f + hb), Size(0.13f * l, 0.1f * l))
-        triangle(p(0.52f, -0.9f + hb), p(0.55f, -1.06f + hb), p(0.63f, -0.95f + hb), ink)
-        triangle(p(0.65f, -0.95f + hb), p(0.73f, -1.06f + hb), p(0.77f, -0.88f + hb), ink)
+        drawCircle(ink, 0.125f * l, p(0.53f, -0.72f + hb))
+        drawCircle(ink, 0.035f * l, p(0.64f, -0.69f + hb))   // a little nose, not a snout
+        triangle(p(0.43f, -0.79f + hb), p(0.45f, -0.97f + hb), p(0.53f, -0.83f + hb), ink)
+        triangle(p(0.54f, -0.83f + hb), p(0.61f, -0.97f + hb), p(0.645f, -0.76f + hb), ink)
         for (lg in LEGS.filter { !it.far }) drawLeg(lg, phase, bob, l, ::p, ink)
     }
 }
@@ -130,17 +131,17 @@ private fun DrawScope.drawLeg(leg: Leg, phase: Float, bob: Float, l: Float, p: (
     }
     val hip = p(leg.x, HIP + bob)
     val paw = p(fx, fy - 0.02f)
-    val a = 0.24f * l
-    val b = 0.24f * l
+    val a = 0.255f * l
+    val b = 0.255f * l
     val d = hypot(paw.x - hip.x, paw.y - hip.y).coerceIn(1f, a + b - 0.5f)
     val th = atan2(paw.y - hip.y, paw.x - hip.x)
     val al = acos(((a * a + d * d - b * b) / (2 * a * d)).coerceIn(-1f, 1f))
     // Hind legs: the joint (hock) points back; front legs: the wrist points forward.
     val ang = if (leg.front) th - al else th + al
     val knee = Offset(hip.x + a * cos(ang), hip.y + a * sin(ang))
-    drawLine(c, hip, knee, strokeWidth = (if (leg.front) 0.095f else 0.12f) * l, cap = StrokeCap.Round)
-    drawLine(c, knee, paw, strokeWidth = 0.07f * l, cap = StrokeCap.Round)
-    drawCircle(c, 0.045f * l, Offset(paw.x + 0.015f * l, paw.y))
+    drawLine(c, hip, knee, strokeWidth = (if (leg.front) 0.075f else 0.1f) * l, cap = StrokeCap.Round)
+    drawLine(c, knee, paw, strokeWidth = 0.055f * l, cap = StrokeCap.Round)
+    drawCircle(c, 0.038f * l, Offset(paw.x + 0.015f * l, paw.y))
 }
 
 private fun DrawScope.sittingCat(foot: Offset, l: Float, t: Float, ink: Color) {
