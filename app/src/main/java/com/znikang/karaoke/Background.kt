@@ -34,6 +34,7 @@ enum class BgTheme(val label: String) {
     GLOW("漸層流動"),
     PARTICLES("粒子"),
     STARS("星空"),
+    CATS("貓咪剪影"),
 }
 
 /**
@@ -55,12 +56,13 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
             BgTheme.GLOW -> drawGlow(t, level)
             BgTheme.PARTICLES -> drawParticles(t, level)
             BgTheme.STARS -> drawStars(t, level)
+            BgTheme.CATS -> drawCatSilhouettes(t, level)
         }
     }
 }
 
 /** Repeatable pseudo-random 0..1 for (seed, salt). */
-private fun rnd(seed: Int, salt: Int): Float {
+internal fun rnd(seed: Int, salt: Int): Float {
     var x = seed * 374761393 + salt * 668265263
     x = (x xor (x ushr 13)) * 1274126177
     x = x xor (x ushr 16)
@@ -134,81 +136,101 @@ private fun DrawScope.drawStars(t: Float, level: Float) {
 
 // ------------------------------------------------------------------ 小動物
 
-/**
- * Noto Emoji animals (Google, Apache 2.0, third_party/noto-emoji), all drawn
- * facing left. Cats come up twice as often.
- */
-private val ANIMAL_IMAGES = listOf(
-    R.drawable.animal_cat, R.drawable.animal_black_cat, R.drawable.animal_cat, R.drawable.animal_black_cat,
-    R.drawable.animal_dog, R.drawable.animal_poodle, R.drawable.animal_rabbit, R.drawable.animal_duck,
-    R.drawable.animal_penguin, R.drawable.animal_chipmunk, R.drawable.animal_hedgehog, R.drawable.animal_pig,
-    R.drawable.animal_sheep, R.drawable.animal_turtle, R.drawable.animal_rooster, R.drawable.animal_horse,
-    R.drawable.animal_elephant, R.drawable.animal_giraffe,
+/** A Noto Emoji animal (Google, Apache 2.0, third_party/noto-emoji): image facing left, cropped to the animal. */
+private class Sprite(val id: Int, val height: Float)
+
+/** Small, cute ones only, each with its size next to a cat (1.0). Cats come up twice as often. */
+private val SPRITES = listOf(
+    Sprite(R.drawable.animal_cat, 1.0f), Sprite(R.drawable.animal_black_cat, 1.0f),
+    Sprite(R.drawable.animal_cat, 1.0f), Sprite(R.drawable.animal_black_cat, 1.0f),
+    Sprite(R.drawable.animal_dog, 0.95f), Sprite(R.drawable.animal_poodle, 1.0f),
+    Sprite(R.drawable.animal_rabbit, 0.85f), Sprite(R.drawable.animal_duck, 0.8f),
+    Sprite(R.drawable.animal_chick, 0.55f), Sprite(R.drawable.animal_penguin, 0.9f),
+    Sprite(R.drawable.animal_chipmunk, 0.65f), Sprite(R.drawable.animal_hedgehog, 0.6f),
+    Sprite(R.drawable.animal_pig, 0.85f), Sprite(R.drawable.animal_sheep, 0.9f),
 )
 
-@Composable
-fun rememberAnimalImages(): List<ImageBitmap> = ANIMAL_IMAGES.map { ImageBitmap.imageResource(it) }
+class AnimalImages(val images: List<ImageBitmap>, val heights: List<Float>)
 
-/**
- * Little animals walking across the screen, one after another, forever. They
- * walk on a meadow above the subtitles, bobbing and swaying; the louder the
- * music, the higher they bounce.
- */
-private fun DrawScope.drawAnimals(t: Float, level: Float, images: List<ImageBitmap>) {
+@Composable
+fun rememberAnimalImages(): AnimalImages =
+    AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height })
+
+/** A bright day: sky, sun, drifting clouds, green hills, the meadow the subtitles sit on. */
+private fun DrawScope.daySky(t: Float) {
     val w = size.width
     val h = size.height
-    // Evening sky, two hills, the meadow (kept dark: the subtitles sit on it).
-    drawRect(Brush.verticalGradient(listOf(Color(0xFF1B2A4A), Color(0xFF3E5C86), Color(0xFF6F7FA8)), endY = h * 0.6f))
-    for (i in 0 until 24) {
-        val x = rnd(i, 11) * w
-        val y = rnd(i, 12) * h * 0.35f
-        val tw = 0.5f + 0.5f * sin(t * (1f + rnd(i, 13)) + i)
-        drawCircle(Color.White.copy(alpha = 0.25f + 0.5f * tw), min(w, h) * 0.003f, Offset(x, y))
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF7EC8F2), Color(0xFFBFE6FA), Color(0xFFE6F6FF)), endY = h * 0.62f))
+    val sun = Offset(w * 0.84f, h * 0.17f)
+    drawCircle(Color(0xFFFFF1A8).copy(alpha = 0.45f), min(w, h) * 0.13f, sun)
+    drawCircle(Color(0xFFFFE066), min(w, h) * 0.075f, sun)
+    for (i in 0 until 5) {
+        val cw = w * (0.12f + 0.08f * rnd(i, 21))
+        val x = ((rnd(i, 22) * (w + cw) + t * w * (0.006f + 0.006f * rnd(i, 23))) % (w + cw)) - cw / 2
+        val y = h * (0.08f + 0.25f * rnd(i, 24))
+        val c = Color.White.copy(alpha = 0.85f)
+        drawOval(c, Offset(x - cw / 2, y - cw * 0.12f), Size(cw, cw * 0.28f))
+        drawCircle(c, cw * 0.2f, Offset(x - cw * 0.12f, y - cw * 0.08f))
+        drawCircle(c, cw * 0.15f, Offset(x + cw * 0.15f, y - cw * 0.05f))
     }
-    hill(w, h, 0.52f, 0.05f, 0.9f, t * 0.01f, Color(0xFF2E5A47))
-    val ground = h * 0.6f
-    hill(w, h, 0.6f, 0.025f, 1.7f, 0f, Color(0xFF1F4433))
-    drawRect(Color(0xFF16301F), Offset(0f, ground + h * 0.03f), Size(w, h))
-    if (images.isEmpty()) return
+    hill(w, h, 0.5f, 0.05f, 0.9f, t * 0.004f, Color(0xFF8FD694))
+    hill(w, h, 0.6f, 0.022f, 1.7f, 0f, Color(0xFF63BE73))
+    drawRect(Color(0xFF3F8F55), Offset(0f, h * 0.625f), Size(w, h))
+}
 
-    val unit = min(w, h) * 0.16f                    // image size
-    val interval = 2.4f                              // a new animal every 2.4 s
-    val first = floor((t - 40f) / interval).toInt()
+/**
+ * Little animals crossing the meadow above the subtitles, one after another,
+ * forever: they go in little hops (a step, land, a short rest), facing where
+ * they go; the louder the music, the higher the hops.
+ */
+private fun DrawScope.drawAnimals(t: Float, level: Float, set: AnimalImages) {
+    val w = size.width
+    val h = size.height
+    daySky(t)
+    if (set.images.isEmpty()) return
+    val ground = h * 0.6f
+    val unit = min(w, h) * 0.12f                    // a cat's height
+    val interval = 3.2f                              // a new animal every 3.2 s
+    val first = floor((t - 60f) / interval).toInt()
     val last = floor(t / interval).toInt()
     for (k in first..last) {
         if (k < 0) continue
-        val born = k * interval
-        val speed = w * (0.05f + 0.035f * rnd(k, 1))   // px per second
-        val s = unit * (0.75f + 0.45f * rnd(k, 2))
+        val i = (rnd(k, 5) * set.images.size).toInt().coerceAtMost(set.images.size - 1)
+        val img = set.images[i]
+        val hgt = unit * set.heights[i] * (0.9f + 0.2f * rnd(k, 2))
+        val wid = hgt * img.width / img.height
         val dir = if (rnd(k, 3) < 0.5f) 1f else -1f   // 1 = to the right
-        val travelled = (t - born) * speed - s
-        if (travelled > w + s) continue
+        // Hops: each takes [hopT] s, moving [stride] px; the last 30 % of it is a rest on the ground.
+        val hopT = 0.42f + 0.18f * rnd(k, 6)
+        val stride = wid * (0.22f + 0.1f * rnd(k, 1))
+        val age = t - k * interval
+        val n = floor(age / hopT)
+        val p = age / hopT - n
+        val move = if (p < 0.7f) smooth(p / 0.7f) else 1f
+        val travelled = (n + move) * stride - wid
+        if (travelled > w + wid) continue
         val cx = if (dir > 0) travelled else w - travelled
-        val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.04f
-        val img = images[(rnd(k, 5) * images.size).toInt().coerceAtMost(images.size - 1)]
-        val phase = (t - born) * (6f + 3f * rnd(k, 7)) + k
-        // Walking: a small bob each step, a little sway; music: a bigger hop.
-        val bob = s * 0.05f * abs(sin(phase))
-        val hop = s * level * 0.35f * abs(sin(phase * 0.5f + k))
-        val sway = sin(phase) * 4f
-        val left = cx - s / 2
-        val top = footY - s - bob - hop
-        val pivot = Offset(cx, footY - bob - hop)
-        rotate(sway, pivot) {
-            // The images face left: flip the ones walking right.
-            scale(-dir, 1f, pivot = pivot) {
-                drawImage(
-                    img,
-                    dstOffset = IntOffset(left.toInt(), top.toInt()),
-                    dstSize = IntSize(s.toInt(), s.toInt()),
-                    filterQuality = FilterQuality.Medium,
-                )
-            }
+        val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.035f
+        val air = if (p < 0.7f) sin(PI.toFloat() * p / 0.7f) else 0f
+        val lift = air * hgt * (0.08f + 0.22f * level)
+        // Shadow on the grass, smaller while in the air.
+        val sh = 1f - 0.4f * air
+        drawOval(Color.Black.copy(alpha = 0.16f), Offset(cx - wid * 0.38f * sh, footY - hgt * 0.03f), Size(wid * 0.76f * sh, hgt * 0.06f))
+        val pivot = Offset(cx, footY)
+        // A little squash on landing.
+        val squash = if (p >= 0.7f) 1f - 0.06f * sin(PI.toFloat() * (p - 0.7f) / 0.3f) else 1f
+        scale(-dir, squash, pivot = pivot) {
+            drawImage(
+                img,
+                dstOffset = IntOffset((cx - wid / 2).toInt(), (footY - hgt - lift).toInt()),
+                dstSize = IntSize(wid.toInt(), hgt.toInt()),
+                filterQuality = FilterQuality.Medium,
+            )
         }
-        // Shadow on the grass.
-        drawOval(Color.Black.copy(alpha = 0.18f), Offset(cx - s * 0.32f, footY - s * 0.035f), Size(s * 0.64f, s * 0.07f))
     }
 }
+
+private fun smooth(x: Float) = x * x * (3 - 2 * x)
 
 private fun DrawScope.hill(w: Float, h: Float, base: Float, amp: Float, waves: Float, shift: Float, c: Color) {
     val p = Path().apply {
