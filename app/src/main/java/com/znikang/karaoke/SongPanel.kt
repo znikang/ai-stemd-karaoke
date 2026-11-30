@@ -100,7 +100,9 @@ private fun QueueList(vm: KaraokeViewModel) {
                         Text(song?.title ?: key, color = TextMain, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         SepLabel(song, sep[key])
                     }
-                    if (i > 0) TextButton(onClick = { vm.moveUp(i) }) { Text("上移") }
+                    // 置頂 = 插播: sung right after the current song.
+                    if (i > 0) TextButton(onClick = { vm.insertNext(key) }) { Text("置頂") }
+                    if (i > 1) TextButton(onClick = { vm.moveUp(i) }) { Text("上移") }
                     TextButton(onClick = { vm.removeFromQueue(i) }) { Text("移除") }
                 }
                 HorizontalDivider(color = Panel)
