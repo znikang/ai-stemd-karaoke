@@ -39,6 +39,7 @@ data class KaraokeState(
     val tempo: Float = 1f,          // 速度
     val separation: SepState? = null,
     val lyrics: SongLyrics? = null,
+    val vocal: BooleanArray? = null,  // singing per 0.1 s in the vocals (間奏, line ends)
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
@@ -457,7 +458,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
                     key = keyShift, tempo = 1f, guide = guide, position = 0f,
-                    lyrics = null, lyricsStatus = "")
+                    lyrics = null, lyricsStatus = "", vocal = null)
         }
         loadLyrics(key)
         NativeBridge.setTranspose(handle, keyShift.toFloat())
@@ -497,6 +498,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             val err = withContext(Dispatchers.IO) {
                 NativeBridge.loadStems(handle, arrayOf(Songs.instrumental(app, key).path, Songs.vocals(app, key).path))
             }
+            val vocal = withContext(Dispatchers.IO) { VocalActivity.load(app, key) }
+            if (songKey == key) _state.update { it.copy(vocal = vocal) }
             if (songKey != key) return@launch
             if (err != null) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了分離後的檔：$err") }

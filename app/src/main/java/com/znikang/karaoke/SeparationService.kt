@@ -248,7 +248,8 @@ class SeparationService : Service() {
             SeparationStatus.send(this, job.key, SepState.Failed(e.message ?: e.javaClass.simpleName))
         }
         try {
-            // 伴唱 is usable already; now the lyrics, timed to these vocals.
+            // 伴唱 is usable already; where the singing is (for 間奏), then the lyrics.
+            if (separated) runCatching { VocalActivity.load(this, job.key) }
             if (separated && !cancelRequested.get()) makeLyrics(job)
         } finally {
             current = null

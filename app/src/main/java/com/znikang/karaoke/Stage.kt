@@ -84,16 +84,16 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
                 if (note.isNotEmpty()) Text(note, color = TextDim, fontSize = (style.fontSize.value * 0.4f).sp, modifier = Modifier.fillMaxWidth())
             }
         } else {
-            KtvSubtitles(l, s.position, w, h)
+            KtvSubtitles(l, s.position, s.vocal, w, h)
         }
     }
 }
 
 /** The two KTV rows, the countdown dots and the 前奏／間奏 label. */
 @Composable
-private fun BoxWithConstraintsScope.KtvSubtitles(l: SongLyrics, positionSec: Float, w: Float, h: Float) {
+private fun BoxWithConstraintsScope.KtvSubtitles(l: SongLyrics, positionSec: Float, vocal: BooleanArray?, w: Float, h: Float) {
     run {
-        val f = KtvLayout.frame(l, (positionSec * 1000).toLong())
+        val f = KtvLayout.frame(l, (positionSec * 1000).toLong(), vocal)
         // Big as the stage allows, but the longer of the two lines must fit the width.
         val em = maxOf(emWidth(f.top), emWidth(f.bottom), 8f)
         val size = minOf(h * 0.1f, w * 0.86f / em).coerceIn(14f, 96f)

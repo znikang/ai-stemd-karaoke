@@ -29,21 +29,35 @@ object KtvLayout {
     /** A pause longer than this is an instrumental break: "前奏" / "間奏". */
     const val BREAK_MS = 8000L
 
-    /** When line [i] is done being sung (track ms): its last word, else the same estimate as the sweep. */
-    fun lineEnd(l: SongLyrics, i: Int): Long {
+    /**
+     * When line [i] is done being sung (track ms): its last word when there is
+     * word timing; else the end of the singing heard in the vocals ([vocal], one
+     * flag per [VocalActivity.HOP_MS]) between this line and the next; else the
+     * same estimate as the colour sweep.
+     */
+    fun lineEnd(l: SongLyrics, i: Int, vocal: BooleanArray? = null): Long {
         val ws = l.wordsOf(i)
         if (ws.isNotEmpty()) return ws.last().timeMs + ws.last().durMs
         val start = l.timeOf(i)
         val chars = l.synced[i].text.codePointCount(0, l.synced[i].text.length)
         val next = if (i + 1 < l.synced.size) l.timeOf(i + 1) else start + chars * 400L
-        return start + minOf(next - start - 150, chars * 450L + 800).coerceAtLeast(300)
+        val estimate = start + minOf(next - start - 150, chars * 450L + 800).coerceAtLeast(300)
+        if (vocal != null && vocal.isNotEmpty()) {
+            val hop = VocalActivity.HOP_MS
+            val from = (start / hop).toInt().coerceIn(0, vocal.size)
+            val to = (minOf(next, start + 20_000) / hop).toInt().coerceIn(from, vocal.size)
+            var lastOn = -1
+            for (k in from until to) if (vocal[k]) lastOn = k
+            if (lastOn >= 0) return maxOf((lastOn + 1) * hop + 200, start + 300)
+        }
+        return estimate
     }
 
-    fun frame(l: SongLyrics, nowMs: Long): KtvFrame {
+    fun frame(l: SongLyrics, nowMs: Long, vocal: BooleanArray? = null): KtvFrame {
         val n = l.synced.size
         if (n == 0) return KtvFrame()
         val cur = l.lineAt(nowMs)
-        if (cur == n - 1 && nowMs > lineEnd(l, cur) + 3000) return KtvFrame()  // the song is sung: clear
+        if (cur == n - 1 && nowMs > lineEnd(l, cur, vocal) + 3000) return KtvFrame()  // the song is sung: clear
         fun line(i: Int, sung: Boolean) =
             if (i in 0 until n) KtvLine(i, if (sung) l.sungPieces(i, nowMs) else l.sungPieces(i, Long.MIN_VALUE / 4)) else null
         fun rows(a: KtvLine?, b: KtvLine?): Pair<KtvLine?, KtvLine?> {
@@ -56,12 +70,12 @@ object KtvLayout {
         // Waiting for line `up`: before the first line, or a long enough pause after `cur`.
         val up = when {
             cur < 0 -> 0
-            cur + 1 < n && nowMs > lineEnd(l, cur) + 300 && l.timeOf(cur + 1) - lineEnd(l, cur) > DOTS_GAP_MS -> cur + 1
+            cur + 1 < n && nowMs > lineEnd(l, cur, vocal) + 300 && l.timeOf(cur + 1) - lineEnd(l, cur, vocal) > DOTS_GAP_MS -> cur + 1
             else -> -1
         }
         if (up >= 0) {
             val left = l.timeOf(up) - nowMs
-            val pause = if (up == 0) l.timeOf(0) else l.timeOf(up) - lineEnd(l, up - 1)
+            val pause = if (up == 0) l.timeOf(0) else l.timeOf(up) - lineEnd(l, up - 1, vocal)
             val (top, bottom) = rows(line(up, false), line(up + 1, false))
             val dots = if (left in 1..DOTS_GAP_MS) ceil(left / 1000.0).toInt().coerceIn(1, 4) else if (left > DOTS_GAP_MS) 4 else 0
             val label = if (pause > BREAK_MS && left > DOTS_GAP_MS) {
