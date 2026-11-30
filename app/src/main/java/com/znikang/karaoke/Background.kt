@@ -343,23 +343,26 @@ fun rememberAnimalImages(): AnimalImages {
  * how long a loop is: [beats] with a song, [seconds] without.
  */
 class LottieFrame(
+    val compWidth: Float,  // the file's "w": Lottie scales the whole picture by the screen density when it loads
     val height: Float, val cx: Float, val foot: Float,
     val width: Float = 0f, val travel: Float = 0f, val beats: Float = 4f, val seconds: Float = 2f,
 )
 
 /** res/raw/cat_walk.json (tools/lottie/cat_walk.py): facing right, 48 frames = 4 steps. */
-private val WALKER = LottieFrame(119f, 104f, 149f, width = 162f, travel = 127f)
+private val WALKER = LottieFrame(200f, 119f, 104f, 149f, width = 162f, travel = 127f)
 
 /** res/raw/cat_walk_black.json (third_party/lottie): facing right, 60 frames = 4 steps, a planted paw goes back 8.7 px a frame. */
-private val BLACK_WALKER = LottieFrame(424f, 552f, 648f, width = 869f, travel = 522f, seconds = 2.4f)
+private val BLACK_WALKER = LottieFrame(1070f, 424f, 552f, 648f, width = 869f, travel = 522f, seconds = 2.4f)
 
 /** res/raw/cat_dance.json (tools/lottie/cat_dance.py): facing us, 96 frames = 4 beats (one bar). */
-private val DANCER = LottieFrame(151f, 100f, 179f)
+private val DANCER = LottieFrame(200f, 151f, 100f, 179f)
 
 /** A Lottie character at [progress] of its loop, paws at ([cx], [footY]), [height] tall, facing [dir] (1 = as drawn). */
 private fun DrawScope.drawLottie(d: LottieDrawable, f: LottieFrame, progress: Float, cx: Float, footY: Float, height: Float, dir: Float) {
     val comp = d.composition ?: return
-    val s = height / f.height
+    // comp.bounds (and every point inside) is in file units × screen density.
+    val dp = comp.bounds.width() / f.compWidth
+    val s = height / f.height / dp
     d.progress = progress
     d.setBounds(0, 0, comp.bounds.width(), comp.bounds.height())
     drawIntoCanvas { c ->
@@ -367,7 +370,7 @@ private fun DrawScope.drawLottie(d: LottieDrawable, f: LottieFrame, progress: Fl
         nc.save()
         nc.translate(cx, footY)
         nc.scale(s * dir, s)
-        nc.translate(-f.cx, -f.foot)
+        nc.translate(-f.cx * dp, -f.foot * dp)
         d.draw(nc)
         nc.restore()
     }
