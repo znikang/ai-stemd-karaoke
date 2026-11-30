@@ -2,6 +2,10 @@ package com.znikang.karaoke
 
 import android.app.Application
 import android.content.Context
+import android.view.KeyEvent
+import android.os.Bundle
+import android.media.MediaMetadata
+import android.content.Intent
 import android.util.Log
 import android.content.pm.PackageManager
 import android.media.session.MediaSession
@@ -65,13 +69,30 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private var vocalGain = 1f       // what the vocals stem is set to now (for the fade)
     private var fade: Job? = null
 
-    /** Headset / Bluetooth remote: play-pause, next = 原唱／伴唱, previous = from the top. */
+    /**
+     * The notification shade / lock screen (PlaybackService): play-pause, previous = from the top,
+     * next = 下一首, and a 原唱／伴唱 button. A headset's or Bluetooth remote's next key
+     * still switches 原唱／伴唱 (the handiest thing mid-song).
+     */
     private val session = MediaSession(app, "Karaoke").apply {
         setCallback(object : MediaSession.Callback() {
             override fun onPlay() { if (!_state.value.playing) togglePlay() }
             override fun onPause() { if (_state.value.playing) togglePlay() }
-            override fun onSkipToNext() = setVocals(!_state.value.vocalsOn)
+            override fun onSkipToNext() = next()
             override fun onSkipToPrevious() = seekTo(0f)
+            override fun onSeekTo(pos: Long) = seekTo(pos / 1000f)
+            override fun onCustomAction(action: String, extras: Bundle?) {
+                if (action == PlaybackService.CUSTOM_VOCALS) setVocals(!_state.value.vocalsOn)
+            }
+            override fun onMediaButtonEvent(intent: Intent): Boolean {
+                @Suppress("DEPRECATION")
+                val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                if (key?.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                    if (key.action == KeyEvent.ACTION_DOWN) setVocals(!_state.value.vocalsOn)
+                    return true
+                }
+                return super.onMediaButtonEvent(intent)
+            }
         })
         isActive = true
     }
@@ -414,6 +435,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             NativeBridge.setPlaying(handle, false)
             songKey = null
             _state.value = KaraokeState(bgMusic = Settings.bgMusic(getApplication()), bg = Settings.bgTheme(getApplication()))
+            publishSession()
         }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { Songs.delete(app, key) }
@@ -557,6 +579,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             startPlaying(0f, true)
             loadMusic(key)
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
+            publishSession()
             // The song being sung goes ahead of the others waiting to be separated.
             SeparationService.enqueue(app, key, title, first = true)
         }
@@ -588,6 +611,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = true, vocalsOn = vocalsOn)
             }
+            publishSession()
         }
     }
 
@@ -612,6 +636,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     fun seekTo(seconds: Float) {
         NativeBridge.seek(handle, seconds.toDouble().coerceAtLeast(0.0))
         _state.update { it.copy(position = seconds) }
+        publishSession()
     }
 
     fun skip(seconds: Float) = seekTo((_state.value.position + seconds).coerceIn(0f, _state.value.duration))
@@ -665,17 +690,40 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The song, its state and the buttons, to the session (shade, lock screen, Bluetooth) and the notification. */
     private fun publishSession() {
-        val st = if (_state.value.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
-                )
-                .setState(st, (_state.value.position * 1000).toLong(), _state.value.tempo)
+        val s = _state.value
+        val app = getApplication<Application>()
+        if (s.status == KaraokeState.Status.Empty || songKey == null) {
+            PlaybackService.update(app, session, null)
+            return
+        }
+        val st = if (s.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        val ps = PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO,
+            )
+            .setState(st, (s.position * 1000).toLong(), if (s.playing) s.tempo else 0f)
+        if (s.hasVocalStem) {
+            ps.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    PlaybackService.CUSTOM_VOCALS,
+                    if (s.vocalsOn) "原唱 → 伴唱" else "伴唱 → 原唱",
+                    if (s.vocalsOn) R.drawable.ic_mic else R.drawable.ic_mic_off,
+                ).build(),
+            )
+        }
+        session.setPlaybackState(ps.build())
+        val mode = if (!s.hasVocalStem) "原曲" else if (s.vocalsOn) "原唱" else "伴唱"
+        session.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, mode)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, (s.duration * 1000).toLong())
                 .build(),
         )
+        PlaybackService.update(app, session, PlaybackService.NowPlaying(s.title, s.playing, s.hasVocalStem, s.vocalsOn))
     }
 
     fun stopSeparation() {
@@ -700,6 +748,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         // The engine belongs to the process (App); just stop the song.
         NativeBridge.setPlaying(handle, false)
+        PlaybackService.update(getApplication(), session, null)
         session.release()
     }
 
