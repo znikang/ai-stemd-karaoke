@@ -18,7 +18,8 @@ data class PhoneTrack(
     val durationSec: Double,
 ) {
     val key: String get() = Songs.keyFor(fileName, size)
-    val tags: SongTags get() = SongTags(title, artist, album, durationSec)
+    /** Android's tags, or (YouTube rips have none) artist / title from the file name. */
+    val tags: SongTags get() = TitleCleaner.best(SongTags(title, artist, album, durationSec), fileName)
 }
 
 /** 手機音樂: every song Android's media library (MediaStore) knows, newest first. */

@@ -110,6 +110,8 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
     val onSettings = { settings = true }
     var songList by remember { mutableStateOf(false) }  // 歌單 sheet on the wide stage
     val onSongList = { songList = true }
+    var lyricsSheet by remember { mutableStateOf(false) }  // 歌詞: search / timing
+    val onLyrics = { lyricsSheet = true }
 
     KeepScreenOn(s.playing)
     MaterialTheme(colorScheme = Colors) {
@@ -119,17 +121,18 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
             val wide = maxWidth > maxHeight || maxWidth >= 600.dp
             Immersive(wide)
-            if (wide) WideLayout(s, vm, onSongList, onSettings) else PortraitLayout(s, vm, onPick, onSettings)
+            if (wide) WideLayout(s, vm, onSongList, onSettings, onLyrics) else PortraitLayout(s, vm, onPick, onSettings, onLyrics)
         }
         // Kept out of the floating controls, which hide themselves while singing.
         if (settings) SettingsSheet(vm) { settings = false }
         if (songList) SongListSheet(vm, onPick) { songList = false }
+        if (lyricsSheet) LyricsSheet(vm) { lyricsSheet = false }
     }
 }
 
 /** 手機直式: stage on top, controls below. */
 @Composable
-private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
+private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit, onLyrics: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Stage(s, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         Spacer(Modifier.height(16.dp))
@@ -147,7 +150,7 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
         Spacer(Modifier.height(8.dp))
         SongPanel(vm, onPick, Modifier.weight(1f)) {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SongButtons(s, vm, "加入歌曲", onPick, onSettings)
+                SongButtons(s, vm, "加入歌曲", onPick, onSettings, onLyrics)
                 KeyTempo(s, vm)
                 GuideSlider(s, vm)
             }
@@ -157,7 +160,7 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
 
 /** 橫式／折疊機打開: full-screen stage, controls float on top (tap to show / hide). */
 @Composable
-private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onSongList: () -> Unit, onSettings: () -> Unit) {
+private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onSongList: () -> Unit, onSettings: () -> Unit, onLyrics: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
     // Hide the controls a few seconds after the last tap while singing.
     LaunchedEffect(controls, s.playing) {
@@ -196,7 +199,7 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onSongList: () -> 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TransportButtons(s, vm)
                     Spacer(Modifier.weight(1f))
-                    SongButtons(s, vm, "歌單", onSongList, onSettings)
+                    SongButtons(s, vm, "歌單", onSongList, onSettings, onLyrics)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KeyTempo(s, vm)
@@ -336,7 +339,9 @@ private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
 
 /** 原唱／伴唱, 加入歌曲 (portrait) or 歌單 (wide stage), 設定. */
 @Composable
-private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, songLabel: String, onSongs: () -> Unit, onSettings: () -> Unit) {
+private fun SongButtons(
+    s: KaraokeState, vm: KaraokeViewModel, songLabel: String, onSongs: () -> Unit, onSettings: () -> Unit, onLyrics: () -> Unit,
+) {
     val ready = s.status == KaraokeState.Status.Ready
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         // 原唱／伴唱 needs the vocals stem (after separation).
@@ -350,6 +355,7 @@ private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, songLabel: String
             )
         }
         Button(onClick = onSongs) { Text(songLabel) }
+        TextButton(onClick = onLyrics, enabled = s.status != KaraokeState.Status.Empty) { Text("歌詞") }
         TextButton(onClick = onSettings) { Text("設定") }
     }
 }

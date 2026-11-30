@@ -154,7 +154,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             val items = withContext(Dispatchers.IO) {
                 uris.map { uri ->
                     val (name, size) = nameAndSize(uri)
-                    AddItem(uri, Songs.keyFor(name, size), name, readSongTags(app, uri, name))
+                    AddItem(uri, Songs.keyFor(name, size), name, TitleCleaner.best(readSongTags(app, uri, name), name))
                 }
             }
             add(items)
@@ -218,9 +218,21 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** LRCLIB lyrics (line timing) for a song without lyrics yet. Network errors are ignored. */
     private suspend fun fetchLrclib(key: String, tags: SongTags) = withContext(Dispatchers.IO) {
         if (lyricsStore.load(key) != null) return@withContext
-        val hit = runCatching { LrcLib.find(tags) }.getOrNull() ?: return@withContext
-        if (hit.synced.isNullOrBlank() && hit.plain.isNullOrBlank()) return@withContext
+        val hit = runCatching { findLyrics(tags) }.getOrNull() ?: return@withContext
         lyricsStore.save(key, hit.toLyrics())
+    }
+
+    /**
+     * LRCLIB: exact tags, then free text "artist title", then the title alone;
+     * the closest length wins (an MV can be a little longer than the album cut).
+     * Whisper checks it against the vocals later (a wrong song is replaced).
+     */
+    private fun findLyrics(t: SongTags): LrcLib.Hit? {
+        LrcLib.find(t)?.let { return it }
+        for (q in listOf(TitleCleaner.query(t), t.title).distinct().filter { it.isNotBlank() }) {
+            LrcLib.rank(LrcLib.search(q), t.durationSec).firstOrNull()?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -235,12 +247,21 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             val library = withContext(Dispatchers.IO) { Songs.list(app) }
             for (song in library) {
                 val t = byKey[song.key] ?: continue
-                if (withContext(Dispatchers.IO) { lyricsStore.loadTags(song.key) } != null) continue
+                val saved = withContext(Dispatchers.IO) { lyricsStore.loadTags(song.key) }
+                val best = TitleCleaner.best(saved ?: t.tags, t.fileName)
+                if (saved == best) continue
+                // No tags yet, or tags read badly from a YouTube file name ("「I for You」MV").
                 withContext(Dispatchers.IO) {
-                    lyricsStore.saveTags(song.key, t.tags)
-                    Songs.saveMeta(app, song.key, displayTitle(t.tags, t.fileName))
+                    lyricsStore.saveTags(song.key, best)
+                    Songs.saveMeta(app, song.key, displayTitle(best, t.fileName))
                 }
-                fetchLrclib(song.key, t.tags)
+                if (withContext(Dispatchers.IO) { lyricsStore.load(song.key) } == null) {
+                    fetchLrclib(song.key, best)
+                    if (withContext(Dispatchers.IO) { lyricsStore.load(song.key) } != null) withContext(Dispatchers.IO) {
+                        Songs.noLyricsMark(app, song.key).delete()   // found now: time it with Whisper again
+                        Songs.whisperTriedMark(app, song.key).delete()
+                    }
+                }
                 changed = true
             }
             if (changed) {
@@ -345,12 +366,63 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                     else -> it.lyricsStatus
                 })
             }
-            val pending = SeparationStatus.lyrics.value[key]
+            // Lyrics work still waiting or running for this song (finished or empty = none).
+            val pending = SeparationStatus.lyrics.value[key]?.takeIf { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
             // Not word-timed yet (none, or LRCLIB's lines only): Whisper on the vocals, once.
             if ((l == null || !l.hasWords) && !none && !tried && pending == null && Songs.isSeparated(app, key)) {
                 SeparationService.enqueueLyrics(app, key, _state.value.title)
             }
         }
+    }
+
+    // ---------------------------------------------------------------- 歌詞 sheet
+
+    /** Search fields to start with: the song's tags (cleaned from the file name when it had none). */
+    fun lyricsQuery(): SongTags {
+        val key = songKey ?: return SongTags("", "", "", 0.0)
+        return lyricsStore.loadTags(key) ?: SongTags(_state.value.title, "", "", _state.value.duration.toDouble())
+    }
+
+    /** 手動搜尋 on LRCLIB, closest length first. Blocking network: call from a coroutine. */
+    suspend fun searchLyrics(title: String, artist: String): List<LrcLib.Hit> = withContext(Dispatchers.IO) {
+        val dur = _state.value.duration.toDouble()
+        val hits = runCatching {
+            val a = if (artist.isNotBlank()) LrcLib.search(title, artist) else emptyList()
+            a + LrcLib.search(listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "))
+        }.getOrDefault(emptyList())
+        LrcLib.rank(hits.distinctBy { it.id }, dur)
+    }
+
+    /** Use [hit] for the song being sung; Whisper times it to these vocals (when separated). */
+    fun pickLyrics(hit: LrcLib.Hit) {
+        val key = songKey ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                lyricsStore.save(key, hit.toLyrics())
+                Songs.noLyricsMark(app, key).delete()
+                Songs.whisperTriedMark(app, key).delete()
+            }
+            SeparationStatus.setLyrics(key, "")
+            _state.update { it.copy(lyrics = null, lyricsStatus = "") }
+            loadLyrics(key)  // shows them at once; queues Whisper timing if the song is separated
+        }
+    }
+
+    /** 早／晚: moves every line (+ = later). */
+    fun shiftLyrics(ms: Long) = editLyrics { it.copy(offsetMs = it.offsetMs + ms) }
+
+    /** 這行從現在開始: line [index] starts at the current position (the rest stretches between marks). */
+    fun anchorLine(index: Int) = editLyrics { it.withAnchor(index, (_state.value.position * 1000).toLong()) }
+
+    fun clearTiming() = editLyrics { it.copy(offsetMs = 0, anchors = emptyList()) }
+
+    private fun editLyrics(f: (SongLyrics) -> SongLyrics) {
+        val key = songKey ?: return
+        val l = _state.value.lyrics ?: return
+        val n = f(l)
+        _state.update { it.copy(lyrics = n) }
+        viewModelScope.launch(Dispatchers.IO) { lyricsStore.save(key, n) }
     }
 
     /** 抓歌詞 again (from the 曲庫). */
