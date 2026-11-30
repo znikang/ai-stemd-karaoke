@@ -30,6 +30,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,8 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            BackgroundSettings(vm)
+            HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             SubtitleSettings(vm)
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             Text("分離人聲：NPU 加速", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -134,4 +138,26 @@ private fun SubtitleSettings(vm: KaraokeViewModel) {
         }
     }
     Text("字幕會盡量放大；選「大」「特大」時，太長的句子還是會縮到塞得下。", color = TextDim, fontSize = 12.sp)
+}
+
+/** 背景: this song's theme (remembered for it) and the default for the others. */
+@Composable
+private fun BackgroundSettings(vm: KaraokeViewModel) {
+    val s by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var default by remember { mutableStateOf(Settings.bgTheme(context)) }
+    Text("背景", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    if (s.status != KaraokeState.Status.Empty) {
+        Text("這首：${s.title}", color = TextDim, fontSize = 13.sp, maxLines = 1)
+        ThemeChips(s.bg) { vm.setSongBg(it) }
+    }
+    Text("其他歌預設", color = TextDim, fontSize = 13.sp)
+    ThemeChips(default) { vm.setDefaultBg(it); default = it }
+}
+
+@Composable
+private fun ThemeChips(selected: BgTheme, onPick: (BgTheme) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (t in BgTheme.entries) FilterChip(selected = selected == t, onClick = { onPick(t) }, label = { Text(t.label) })
+    }
 }

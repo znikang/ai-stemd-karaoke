@@ -39,7 +39,8 @@ data class KaraokeState(
     val tempo: Float = 1f,          // 速度
     val separation: SepState? = null,
     val lyrics: SongLyrics? = null,
-    val vocal: BooleanArray? = null,  // singing per 0.1 s in the vocals (間奏, line ends)
+    val vocal: BooleanArray? = null,
+    val bg: BgTheme = BgTheme.ANIMALS,  // 背景 of this song  // singing per 0.1 s in the vocals (間奏, line ends)
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
@@ -90,6 +91,23 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         SubtitleStyle(Settings.subtitleScale(app), SUBTITLE_THEMES.getOrElse(Settings.subtitleTheme(app)) { SUBTITLE_THEMES[0] }),
     )
     val subtitle: StateFlow<SubtitleStyle> = _subtitle
+
+    /** 背景: this song's own choice, else the default from 設定. */
+    private fun bgFor(key: String): BgTheme =
+        prefs.getString("bg_$key", null)?.let { n -> BgTheme.entries.firstOrNull { it.name == n } } ?: Settings.bgTheme(getApplication())
+
+    /** 背景 for the song being sung (remembered for it). */
+    fun setSongBg(t: BgTheme) {
+        songKey?.let { prefs.edit().putString("bg_$it", t.name).apply() }
+        _state.update { it.copy(bg = t) }
+    }
+
+    /** 預設背景: songs without their own choice. */
+    fun setDefaultBg(t: BgTheme) {
+        Settings.setBgTheme(getApplication(), t)
+        val key = songKey
+        if (key == null || !prefs.contains("bg_$key")) _state.update { it.copy(bg = t) }
+    }
 
     fun setSubtitleScale(v: Float) {
         Settings.setSubtitleScale(getApplication(), v)
@@ -473,7 +491,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
                     key = keyShift, tempo = 1f, guide = guide, position = 0f,
-                    lyrics = null, lyricsStatus = "", vocal = null)
+                    lyrics = null, lyricsStatus = "", vocal = null, bg = bgFor(key))
         }
         loadLyrics(key)
         NativeBridge.setTranspose(handle, keyShift.toFloat())

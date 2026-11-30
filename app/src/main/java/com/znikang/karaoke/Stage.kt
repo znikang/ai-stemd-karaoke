@@ -42,33 +42,14 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * The screen people look at: background picture + KTV subtitles. For now the
- * background is two slow colour glows that swell with the music (real
- * generated video is #5). Also what goes to the TV later (#8).
+ * The screen people look at: the animated background (Background.kt, theme
+ * per song) and the KTV subtitles. Also what goes to the TV later (#8).
  */
 @Composable
 fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "stage")
-    val phase by t.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing)), label = "phase",
-    )
     val level by animateFloatAsState(if (s.playing) s.level else 0f, label = "level")
-
-    BoxWithConstraints(
-        modifier
-            .background(Bg)
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                val a = phase * 2 * PI
-                val r = max(w, h)
-                val c1 = Offset(w * (0.3f + 0.2f * cos(a).toFloat()), h * (0.4f + 0.25f * sin(a).toFloat()))
-                val c2 = Offset(w * (0.7f + 0.2f * cos(a + PI).toFloat()), h * (0.6f + 0.25f * sin(a * 2).toFloat()))
-                drawRect(Brush.radialGradient(listOf(Accent.copy(alpha = 0.25f + 0.45f * level), Color.Transparent), c1, r * (0.45f + 0.2f * level)))
-                drawRect(Brush.radialGradient(listOf(Glow2.copy(alpha = 0.22f + 0.35f * level), Color.Transparent), c2, r * (0.45f + 0.15f * level)))
-            },
-    ) {
+    BoxWithConstraints(modifier.background(Bg)) {
+        Background(s.bg, level, Modifier.matchParentSize())
         val w = maxWidth.value
         val h = maxHeight.value
         val l = s.lyrics
