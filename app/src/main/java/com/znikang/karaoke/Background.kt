@@ -2,7 +2,11 @@ package com.znikang.karaoke
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -55,12 +59,21 @@ private val ROTATION = listOf(BgTheme.GLOW, BgTheme.PARTICLES, BgTheme.STARS, Bg
  * music's [level] (0..1). Only the draw phase runs per frame.
  */
 @Composable
-fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
+fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip: Int = 0) {
     val needAnimals = theme == BgTheme.ANIMALS || theme == BgTheme.AUTO
     val animals = if (needAnimals) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
-    val time by produceState(0f) {
+    val timeState = produceState(0f) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { value = (it - start) / 1e9f }
+    }
+    val time by timeState
+    // 換背景: jump the rotation to the start of the crossfade into the next theme.
+    var shift by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(skip) {
+        if (skip == 0) return@LaunchedEffect
+        val r = timeState.value + shift
+        val inTheme = r - floor(r / ROTATE_S) * ROTATE_S
+        if (inTheme < ROTATE_S - FADE_S) shift += (ROTATE_S - FADE_S) - inTheme
     }
     Canvas(modifier) {
         val t = time
@@ -69,8 +82,9 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
             drawTheme(theme, t, level, animals)
             return@Canvas
         }
-        val n = floor(t / ROTATE_S).toInt()
-        val inTheme = t - n * ROTATE_S
+        val r = t + shift
+        val n = floor(r / ROTATE_S).toInt()
+        val inTheme = r - n * ROTATE_S
         val now = ROTATION[n % ROTATION.size]
         drawTheme(now, t, level, animals)
         // The last FADE_S seconds: the next one fades in over it.

@@ -49,7 +49,7 @@ import kotlin.math.sin
 fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
     val level by animateFloatAsState(if (s.playing) s.level else 0f, label = "level")
     BoxWithConstraints(modifier.background(Bg)) {
-        Background(s.bg, level, Modifier.matchParentSize())
+        Background(s.bg, level, Modifier.matchParentSize(), skip = s.bgSkip)
         val w = maxWidth.value
         val h = maxHeight.value
         val l = s.lyrics

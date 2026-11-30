@@ -158,6 +158,7 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
                 SongButtons(s, vm, "加入歌曲", onPick, onSettings, onLyrics)
                 KeyTempo(s, vm)
                 GuideSlider(s, vm)
+                BgButton(s, vm)
             }
         }
     }
@@ -208,7 +209,9 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onSongList: () -> 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KeyTempo(s, vm)
-                    Spacer(Modifier.width(24.dp))
+                    Spacer(Modifier.width(12.dp))
+                    BgButton(s, vm)
+                    Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f)) { GuideSlider(s, vm) }
                 }
             }
@@ -298,6 +301,15 @@ private fun KeyTempo(s: KaraokeState, vm: KaraokeViewModel) {
             modifier = Modifier.width(48.dp), textAlign = TextAlign.Center,
         )
         StepButton("+", ready && s.tempo < 1.2f) { vm.setTempo(s.tempo + 0.05f) }
+    }
+}
+
+/** 換背景, with what is on now. */
+@Composable
+private fun BgButton(s: KaraokeState, vm: KaraokeViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("背景", color = TextDim, fontSize = 13.sp)
+        FilledTonalButton(onClick = vm::nextBg) { Text(if (s.bg == BgTheme.AUTO) "輪播 · 換下一個" else "${s.bg.label} · 換") }
     }
 }
 

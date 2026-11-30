@@ -40,7 +40,8 @@ data class KaraokeState(
     val separation: SepState? = null,
     val lyrics: SongLyrics? = null,
     val vocal: BooleanArray? = null,
-    val bg: BgTheme = BgTheme.AUTO,  // 背景 of this song  // singing per 0.1 s in the vocals (間奏, line ends)
+    val bg: BgTheme = BgTheme.AUTO,  // 背景 of this song
+    val bgSkip: Int = 0,              // 換背景 presses (輪播 jumps ahead)  // singing per 0.1 s in the vocals (間奏, line ends)
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
@@ -100,6 +101,17 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     fun setSongBg(t: BgTheme) {
         songKey?.let { prefs.edit().putString("bg_$it", t.name).apply() }
         _state.update { it.copy(bg = t) }
+    }
+
+    /** 換背景: 輪播 moves on to the next theme now; a fixed theme becomes the next one (remembered). */
+    fun nextBg() {
+        val cur = _state.value.bg
+        if (cur == BgTheme.AUTO) {
+            _state.update { it.copy(bgSkip = it.bgSkip + 1) }
+        } else {
+            val fixed = BgTheme.entries.filter { it != BgTheme.AUTO }
+            setSongBg(fixed[(fixed.indexOf(cur) + 1) % fixed.size])
+        }
     }
 
     /** 預設背景: songs without their own choice. */
