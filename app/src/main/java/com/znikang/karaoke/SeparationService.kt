@@ -130,10 +130,12 @@ class SeparationService : Service() {
             if (key != null && key != current && key in queued) {
                 cancelled.add(key)
                 SeparationStatus.send(this, key, SepState.Failed("已取消"))
-            } else {
+            } else if (key == null || key == current) {
                 cancelRequested.set(true)
                 NativeBridge.cancelSeparation(App.instance.native)
             }
+            // Any other key: not here (finished, or never arrived): nothing to stop, and
+            // the song being separated now must not be stopped by mistake.
             if (pending.get() == 0) stopSelf(startId)
             return START_NOT_STICKY
         }
