@@ -273,6 +273,7 @@ class SeparationService : Service() {
                 SeparationStatus.sendLyrics(this, job.key, msg)
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$msg", 1f))
             }
+            Songs.whisperTriedMark(this, job.key).writeText("")
             if (l != null) {
                 store.save(job.key, l)
                 SeparationStatus.sendLyrics(this, job.key, SeparationStatus.LYRICS_DONE)

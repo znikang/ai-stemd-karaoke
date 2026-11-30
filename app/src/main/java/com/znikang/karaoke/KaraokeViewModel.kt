@@ -2,11 +2,13 @@ package com.znikang.karaoke
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.widget.Toast
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +80,11 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     val adding: StateFlow<String?> = _adding
     val currentKey: String? get() = songKey
 
+    /** 手機音樂 (needs the music permission). */
+    private val _phone = MutableStateFlow<List<PhoneTrack>?>(null)
+    val phone: StateFlow<List<PhoneTrack>?> = _phone
+
+
     val npuTest = NpuTester(app, viewModelScope)
     private val _npu = MutableStateFlow(NpuSettings())
     val npu: StateFlow<NpuSettings> = _npu
@@ -85,6 +92,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refreshNpu()
         refreshSongs()
+        // Media library already allowed: index it (fills in tags of older 曲庫 songs).
+        if (ContextCompat.checkSelfPermission(app, PhoneMusic.permission) == PackageManager.PERMISSION_GRANTED) scanPhone()
         _queue.value = prefs.getString("queue", "")!!.split("\n").filter { it.isNotEmpty() && Songs.original(app, it).length() > 1024 }
         // Songs waiting in the queue get separated (again) after a restart.
         for (k in _queue.value) if (!Songs.isSeparated(app, k)) SeparationService.enqueue(app, k, k.substringBeforeLast('_'))
@@ -137,46 +146,116 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * 加入歌曲: decode each file into the 曲庫 (kept) and put it in the 分離
-     * queue. Singing is separate: 點歌 puts a song on the 歌單.
-     */
-    fun addFiles(uris: List<Uri>, toQueue: Boolean = false) {
+    /** 加入歌曲 from the file picker: tags read from each file (or "Artist - Title" in its name). */
+    fun addFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
         viewModelScope.launch {
-            for ((i, uri) in uris.withIndex()) {
-                val (name, size) = nameAndSize(uri)
-                val title = name.substringBeforeLast('.')
-                val key = songKey(name, size)
-                _adding.value = "讀取 ${i + 1}/${uris.size}：$title"
-                val err = withContext(Dispatchers.IO) {
-                    try {
-                        val wav = Songs.original(app, key)
-                        if (wav.length() < 1024) {
-                            val tmp = File(wav.parentFile, "original.wav.part")
-                            AudioDecoder.decodeToWav(app, uri, tmp)
-                            if (!tmp.renameTo(wav)) error("無法寫入")
-                        }
-                        Songs.saveMeta(app, key, title)
-                        // Title / artist from the file's tags (or "Artist - Title"), for LRCLIB.
-                        if (lyricsStore.loadTags(key) == null) lyricsStore.saveTags(key, readSongTags(app, uri, name))
-                        null
-                    } catch (e: Exception) {
-                        e.message ?: e.toString()
-                    }
+            val items = withContext(Dispatchers.IO) {
+                uris.map { uri ->
+                    val (name, size) = nameAndSize(uri)
+                    AddItem(uri, Songs.keyFor(name, size), name, readSongTags(app, uri, name))
                 }
-                if (err != null) {
-                    _state.update { it.copy(message = "讀不了 $title：$err") }
-                    continue
-                }
-                refreshSongs()
-                if (!Songs.isSeparated(app, key) && SeparationStatus.states.value[key] !is SepState.Running) {
-                    SeparationService.enqueue(app, key, title)
-                }
-                if (toQueue) request(key)
             }
-            _adding.value = null
+            add(items)
+        }
+    }
+
+    /** 從手機音樂加入: the tags Android's media library already has. */
+    fun addTracks(tracks: List<PhoneTrack>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch { add(tracks.map { AddItem(it.uri, it.key, it.fileName, it.tags) }) }
+    }
+
+    private data class AddItem(val uri: Uri, val key: String, val fileName: String, val tags: SongTags)
+
+    /**
+     * Into the 曲庫: decode (kept), save title and tags, fetch the lyrics text
+     * from LRCLIB at once (a few seconds: line-timed subtitles before anything
+     * else), then queue the separation (Whisper times the lyrics word by word
+     * after it). Singing is separate: 點歌 puts a song on the 歌單.
+     */
+    private suspend fun add(items: List<AddItem>) {
+        val app = getApplication<Application>()
+        for ((i, item) in items.withIndex()) {
+            val title = displayTitle(item.tags, item.fileName)
+            _adding.value = "讀取 ${i + 1}/${items.size}：$title"
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    val wav = Songs.original(app, item.key)
+                    if (wav.length() < 1024) {
+                        val tmp = File(wav.parentFile, "original.wav.part")
+                        AudioDecoder.decodeToWav(app, item.uri, tmp)
+                        if (!tmp.renameTo(wav)) error("無法寫入")
+                    }
+                    Songs.saveMeta(app, item.key, title)
+                    lyricsStore.saveTags(item.key, item.tags)
+                    null
+                } catch (e: Exception) {
+                    e.message ?: e.toString()
+                }
+            }
+            if (err != null) {
+                toast("讀不了 $title：$err")
+                continue
+            }
+            refreshSongs()
+            _adding.value = "找歌詞 ${i + 1}/${items.size}：$title"
+            fetchLrclib(item.key, item.tags)
+            if (!Songs.isSeparated(app, item.key) && SeparationStatus.states.value[item.key] !is SepState.Running) {
+                SeparationService.enqueue(app, item.key, title)
+            }
+        }
+        _adding.value = null
+    }
+
+    /** "Artist - Title" when the tags have both, else the title. */
+    private fun displayTitle(t: SongTags, fileName: String): String {
+        val title = t.title.ifBlank { fileName.substringBeforeLast('.') }
+        return if (t.artist.isNotBlank()) "${t.artist} - $title" else title
+    }
+
+    /** LRCLIB lyrics (line timing) for a song without lyrics yet. Network errors are ignored. */
+    private suspend fun fetchLrclib(key: String, tags: SongTags) = withContext(Dispatchers.IO) {
+        if (lyricsStore.load(key) != null) return@withContext
+        val hit = runCatching { LrcLib.find(tags) }.getOrNull() ?: return@withContext
+        if (hit.synced.isNullOrBlank() && hit.plain.isNullOrBlank()) return@withContext
+        lyricsStore.save(key, hit.toLyrics())
+    }
+
+    /**
+     * 曲庫 songs added before tags were kept: find the same file (name + size)
+     * in the media library, save its tags and title, and fetch LRCLIB lyrics.
+     */
+    private fun backfill(tracks: List<PhoneTrack>) {
+        val app = getApplication<Application>()
+        val byKey = tracks.associateBy { it.key }
+        viewModelScope.launch {
+            var changed = false
+            val library = withContext(Dispatchers.IO) { Songs.list(app) }
+            for (song in library) {
+                val t = byKey[song.key] ?: continue
+                if (withContext(Dispatchers.IO) { lyricsStore.loadTags(song.key) } != null) continue
+                withContext(Dispatchers.IO) {
+                    lyricsStore.saveTags(song.key, t.tags)
+                    Songs.saveMeta(app, song.key, displayTitle(t.tags, t.fileName))
+                }
+                fetchLrclib(song.key, t.tags)
+                changed = true
+            }
+            if (changed) {
+                refreshSongs()
+                songKey?.let { loadLyrics(it) }
+            }
+        }
+    }
+
+    fun scanPhone() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val tracks = withContext(Dispatchers.IO) { runCatching { PhoneMusic.scan(app) }.getOrDefault(emptyList()) }
+            _phone.value = tracks
+            backfill(tracks)
         }
     }
 
@@ -257,6 +336,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val (l, none) = withContext(Dispatchers.IO) { lyricsStore.load(key) to Songs.noLyricsMark(app, key).exists() }
+            val tried = withContext(Dispatchers.IO) { Songs.whisperTriedMark(app, key).exists() }
             if (songKey != key) return@launch
             _state.update {
                 it.copy(lyrics = l, lyricsStatus = when {
@@ -266,7 +346,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 })
             }
             val pending = SeparationStatus.lyrics.value[key]
-            if (l == null && !none && pending == null && Songs.isSeparated(app, key)) {
+            // Not word-timed yet (none, or LRCLIB's lines only): Whisper on the vocals, once.
+            if ((l == null || !l.hasWords) && !none && !tried && pending == null && Songs.isSeparated(app, key)) {
                 SeparationService.enqueueLyrics(app, key, _state.value.title)
             }
         }
@@ -280,6 +361,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 lyricsStore.clear(key)
                 Songs.noLyricsMark(app, key).delete()
+                Songs.whisperTriedMark(app, key).delete()
             }
             if (key == songKey) _state.update { it.copy(lyrics = null, lyricsStatus = SeparationService.LYRICS_WAITING) }
             SeparationService.enqueueLyrics(app, key, title)
@@ -473,9 +555,6 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
         return (uri.lastPathSegment ?: "song") to 0L
     }
-
-    private fun songKey(name: String, size: Long): String =
-        name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").take(60) + "_" + size
 
     companion object {
         const val ACCOMPANIMENT = 0

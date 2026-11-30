@@ -117,6 +117,8 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
     val sep by SeparationStatus.states.collectAsStateWithLifecycle()
     val adding by vm.adding.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    var phoneSheet by remember { mutableStateOf(false) }
+    if (phoneSheet) PhoneMusicSheet(vm) { phoneSheet = false }
     val shown = if (query.isBlank()) songs else songs.filter { it.title.contains(query.trim(), ignoreCase = true) }
     Column {
         Row(
@@ -128,11 +130,12 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
                 value = query, onValueChange = { query = it }, singleLine = true,
                 placeholder = { Text("搜尋歌名、歌手") }, modifier = Modifier.weight(1f),
             )
-            FilledTonalButton(onClick = onAddFiles, enabled = adding == null) { Text("加入歌曲") }
+            Button(onClick = { phoneSheet = true }, enabled = adding == null) { Text("手機音樂") }
+            TextButton(onClick = onAddFiles, enabled = adding == null) { Text("選檔案") }
         }
         adding?.let { Text(it, color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp, 6.dp)) }
         if (songs.isEmpty() && adding == null) {
-            Text("曲庫是空的。按「加入歌曲」選音樂檔（可以一次選好幾首），加進來就會排隊分離人聲；要唱的歌按「點歌」加到歌單。",
+            Text("曲庫是空的。按「手機音樂」選手機裡的歌（可以一次選好幾首），加進來就會找歌詞、排隊分離人聲；要唱的歌按「點歌」加到歌單。",
                 color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {

@@ -23,6 +23,13 @@ object Songs {
     fun instrumental(c: Context, key: String) = File(dir(c, key), "instrumental.wav")
     fun vocals(c: Context, key: String) = File(dir(c, key), "vocals.wav")
 
+    /** Folder name of a song: its file name and size (the same file picked again is the same song). */
+    fun keyFor(fileName: String, size: Long): String =
+        fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").take(60) + "_" + size
+
+    /** Written once Whisper has timed (or tried to time) the song's lyrics. */
+    fun whisperTriedMark(c: Context, key: String) = File(dir(c, key), "lyrics.timed")
+
     /** Written when no lyrics could be found or heard (e.g. an instrumental). */
     fun noLyricsMark(c: Context, key: String) = File(dir(c, key), "lyrics.none")
 
