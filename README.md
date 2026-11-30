@@ -9,7 +9,9 @@
 - [x] Android 骨架：Kotlin + Compose，Oboe 播放（StemDJ 的引擎）
 - [x] 點歌：選一首音樂檔，解碼後直接播放
 - [x] 版面：手機直式（上面畫面、下面控制）；橫式和折疊機打開時全螢幕畫面，點一下叫出控制
-- [ ] 分人聲／伴奏、原唱／伴唱切換
+- [x] 分人聲／伴奏（手機上 htdemucs，ONNX CPU）：點歌後先放原曲，背景分離，分好自動換成兩軌、接著唱
+- [x] 原唱／伴唱切換
+- [ ] Mac 分離、導唱音量、升降 Key
 - [ ] KTV 字幕（雙行、逐字變色、前奏倒數）
 - [ ] 背景影片、接電視、點歌排隊
 
@@ -24,11 +26,11 @@
 ./build_local.sh --install  # 裝到用 USB 接著的手機
 ```
 
-需要 Android SDK（預設 `~/Library/Android/sdk`）和 JDK 17 或 21。
+需要 Android SDK（預設 `~/Library/Android/sdk`）和 JDK 17 或 21。第一次會從 StemDJ 的 release 下載分離模型（htdemucs，約 175 MB）放進 APK。
 
 ## 共用的程式
 
-`Core/`、`app/src/main/cpp/AudioPlayer.*` 和 `AudioDecoder.kt` 是從 StemDJ 複製來的，不要在這裡改：在 ai-stemdj 改好後執行
+`Core/`（含 OnnxBackend、demucs_onnx）、`app/src/main/cpp/AudioPlayer.*` 和 `AudioDecoder.kt` 是從 StemDJ 複製來的，不要在這裡改：在 ai-stemdj 改好後執行
 
 ```
 scripts/sync_core.sh ../ai-stemdj

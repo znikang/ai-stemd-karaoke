@@ -1,18 +1,28 @@
 // JNI bridge for com.znikang.karaoke.NativeBridge.
 // One deck of StemDJ's engine plays the song: stem 0 = accompaniment (or the
-// original before separation), stem 1 = vocals once separated (#2).
+// original before separation), stem 1 = vocals once separated.
+// Separation: htdemucs (ONNX Runtime, CPU) -> 4 stems -> drums + bass + other
+// mixed into instrumental.wav, vocals.wav kept.
 #include <android/log.h>
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <thread>
 #include <vector>
 
 #include "AudioPlayer.h"
-#include "Separator.h"  // loadStemFiles
+#include "OnnxBackend.h"
+#include "Separator.h"  // loadStemFiles, separateWavFile
+#include "WavIO.h"
 
 using namespace stemdj;
 
@@ -26,6 +36,10 @@ constexpr int kDeck = 0;
 struct Native {
     AudioPlayer player;
     std::mutex controlMutex;  // loadTrack / collectGarbage (SPSC consumer side)
+    std::mutex sepMutex;      // one separation at a time
+    std::unique_ptr<OnnxBackend> onnx;
+    std::string onnxPath;
+    std::atomic<bool> cancel{false};
     Native() {
         player.engine()->setCrossfader(0.0f);  // deck A only
         player.engine()->setMasterGain(1.0f);
@@ -41,6 +55,35 @@ std::string str(JNIEnv* env, jstring s) {
     std::string r(c);
     env->ReleaseStringUTFChars(s, c);
     return r;
+}
+
+jstring jstr(JNIEnv* env, const std::string& s) { return s.empty() ? nullptr : env->NewStringUTF(s.c_str()); }
+
+// drums + bass + other -> one stereo file (int16, saturating), the karaoke backing.
+std::string mixStems(const std::vector<std::string>& in, const std::string& out) {
+    std::vector<int32_t> sum;
+    int64_t length = -1;
+    double rate = 0;
+    for (const auto& path : in) {
+        std::vector<int16_t> pcm;
+        int64_t frames = 0;
+        double sr = 0;
+        std::string err;
+        if (!readWavAsInt16Stereo(path, pcm, frames, sr, &err)) return "讀不了 " + path + ": " + err;
+        if (length < 0) {
+            length = frames;
+            rate = sr;
+            sum.assign(static_cast<size_t>(frames) * 2, 0);
+        }
+        const size_t n = static_cast<size_t>(std::min(length, frames)) * 2;
+        for (size_t i = 0; i < n; ++i) sum[i] += pcm[i];
+    }
+    if (length <= 0) return "沒有音訊";
+    std::vector<int16_t> mix(sum.size());
+    for (size_t i = 0; i < sum.size(); ++i) mix[i] = static_cast<int16_t>(std::clamp(sum[i], -32768, 32767));
+    std::string err;
+    if (!writeWav16Stereo(out, mix.data(), length, static_cast<int>(rate + 0.5), &err)) return "寫不了伴奏: " + err;
+    return {};
 }
 
 }  // namespace
@@ -105,3 +148,78 @@ FN(void, getState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
                          d.isPlaying() ? 1.0f : 0.0f, d.peak(), d.isLoaded() ? 1.0f : 0.0f};
     env->SetFloatArrayRegion(out, 0, std::min<jsize>(5, env->GetArrayLength(out)), v);
 }
+
+// ------------------------------------------------------------------ separation
+
+// Loads htdemucs (ONNX, CPU). Returns null on success, else an error message.
+FN(jstring, loadModel)(JNIEnv* env, jobject, jlong h, jstring path) {
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->sepMutex);
+    const std::string p = str(env, path);
+    if (n->onnx && n->onnx->isLoaded() && n->onnxPath == p) return nullptr;
+    n->onnx.reset();
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    OnnxOptions o;
+    o.intraOpThreads = cores > 3 ? cores - 2 : 1;  // leave cores for audio and UI
+    std::string err;
+    try {
+        auto b = std::make_unique<OnnxBackend>();
+        if (!b->load(p, o, &err)) {
+            LOGE("loadModel failed: %s", err.c_str());
+            return env->NewStringUTF(("模型載入失敗: " + err).c_str());
+        }
+        n->onnx = std::move(b);
+        n->onnxPath = p;
+    } catch (const std::bad_alloc&) {
+        return env->NewStringUTF("載入模型時記憶體不足");
+    }
+    return nullptr;
+}
+
+// Blocking (background thread): inWav -> <outDir>/instrumental.wav + vocals.wav.
+// Returns null on success, "cancelled", or an error message.
+FN(jstring, separate)(JNIEnv* env, jobject, jlong h, jstring inWav, jstring outDir, jobject listener) {
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->sepMutex);
+    n->cancel = false;
+    if (!n->onnx || !n->onnx->isLoaded()) return env->NewStringUTF("model not loaded");
+    const std::string out = str(env, outDir);
+    const std::string tmp = out + "/.stems";
+    mkdir(tmp.c_str(), 0755);
+
+    jmethodID onProgress = nullptr;
+    if (listener) onProgress = env->GetMethodID(env->GetObjectClass(listener), "onProgress", "(F)V");
+    float lastSent = -1.0f;
+    auto progress = [&](float p) {
+        if (!onProgress || (p - lastSent < 0.002f && p < 1.0f)) return;  // throttle
+        lastSent = p;
+        env->CallVoidMethod(listener, onProgress, p);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    SeparateOptions opt;
+    opt.threads = 1;  // ORT already uses the worker cores inside each run
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err;
+    try {
+        err = separateWavFile(*n->onnx, str(env, inWav), tmp, opt, progress, &n->cancel);
+    } catch (const Cancelled&) {
+        err = "cancelled";
+    } catch (const std::bad_alloc&) {
+        err = "記憶體不足";
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
+    if (err.empty()) {
+        err = mixStems({tmp + "/drums.wav", tmp + "/bass.wav", tmp + "/other.wav"}, out + "/instrumental.wav");
+        if (err.empty() && std::rename((tmp + "/vocals.wav").c_str(), (out + "/vocals.wav").c_str()) != 0)
+            err = "寫不了人聲檔";
+    }
+    for (const char* f : {"drums", "bass", "other", "vocals"}) std::remove((tmp + "/" + f + ".wav").c_str());
+    rmdir(tmp.c_str());
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    LOGI("separate: %.1f s (%s)", secs, err.empty() ? "ok" : err.c_str());
+    return jstr(env, err);
+}
+
+FN(void, cancelSeparation)(JNIEnv*, jobject, jlong h) { N(h)->cancel = true; }

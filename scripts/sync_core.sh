@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 SRC="${1:-../ai-stemdj}"
 DST=Core
 mkdir -p "$DST/third_party"
-for f in StemEngine BeatTracker Separator Resampler WavIO; do
+for f in StemEngine BeatTracker Separator Resampler WavIO OnnxBackend; do
   cp "$SRC/Core/$f.h" "$SRC/Core/$f.cpp" "$DST/"
 done
-for t in signalsmith; do
+for t in signalsmith demucs_onnx; do
   rm -rf "$DST/third_party/$t" && cp -r "$SRC/Core/third_party/$t" "$DST/third_party/"
 done
 cp "$SRC/app/src/main/cpp/AudioPlayer.h" "$SRC/app/src/main/cpp/AudioPlayer.cpp" app/src/main/cpp/

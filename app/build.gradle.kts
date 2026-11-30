@@ -4,6 +4,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// ONNX Runtime native library (keep in sync with ORT_VERSION in CMakeLists.txt).
+val ortVersion = "1.32.0"
+val ortNative: Configuration by configurations.creating { isTransitive = false }
+val ortJniDir = layout.buildDirectory.dir("ortJniLibs")
+
+val extractOrtNative by tasks.registering(Sync::class) {
+    into(ortJniDir)
+    from({ ortNative.map { zipTree(it) } }) {
+        include("jni/arm64-v8a/libonnxruntime.so", "jni/x86_64/libonnxruntime.so")
+    }
+    eachFile { path = path.removePrefix("jni/") }
+    includeEmptyDirs = false
+}
+
 android {
     namespace = "com.znikang.karaoke"
     compileSdk = 35
@@ -64,6 +78,24 @@ android {
         }
     }
 
+    // Keep the model uncompressed in the APK so it copies out fast.
+    androidResources {
+        noCompress += listOf("onnx", "txt")
+    }
+
+    packaging {
+        jniLibs {
+            // AGP may also pick up the .so CMake links against (same file).
+            pickFirsts += "**/libonnxruntime.so"
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(ortJniDir)
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -75,6 +107,7 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    ortNative("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion@aar")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
@@ -85,3 +118,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
+
+tasks.named("preBuild") { dependsOn(extractOrtNative) }

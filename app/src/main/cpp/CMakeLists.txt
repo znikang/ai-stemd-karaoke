@@ -6,8 +6,51 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(oboe REQUIRED CONFIG)
 
+# ---------------------------------------------------------------- Eigen (via demucs.cpp, as in StemDJ)
+include(FetchContent)
+FetchContent_Declare(
+    demucs_cpp
+    GIT_REPOSITORY https://github.com/sevagh/demucs.cpp.git
+    GIT_TAG        4edae497a114de1ccb17ac9b4a2b8fc0144714d7
+    GIT_SUBMODULES vendor/eigen
+    GIT_SHALLOW    FALSE
+    SOURCE_SUBDIR  do-not-add-subdirectory  # only its Eigen is used
+)
+FetchContent_MakeAvailable(demucs_cpp)
+
+# ---------------------------------------------------------------- ONNX Runtime
+# Headers + libonnxruntime.so from the official AAR. Keep ORT_VERSION in sync
+# with app/build.gradle.kts (which packages the .so). CPU only for now.
+set(ORT_VERSION 1.32.0)
+set(ORT_ARTIFACT onnxruntime-android)
+set(ORT_DIR ${CMAKE_BINARY_DIR}/${ORT_ARTIFACT}-${ORT_VERSION})
+if(NOT EXISTS ${ORT_DIR}/headers/onnxruntime_cxx_api.h)
+    set(ORT_AAR ${CMAKE_BINARY_DIR}/${ORT_ARTIFACT}-${ORT_VERSION}.aar)
+    file(DOWNLOAD
+        https://repo1.maven.org/maven2/com/microsoft/onnxruntime/${ORT_ARTIFACT}/${ORT_VERSION}/${ORT_ARTIFACT}-${ORT_VERSION}.aar
+        ${ORT_AAR} STATUS ORT_DL_STATUS TLS_VERIFY ON)
+    list(GET ORT_DL_STATUS 0 ORT_DL_CODE)
+    if(NOT ORT_DL_CODE EQUAL 0)
+        message(FATAL_ERROR "Downloading ONNX Runtime AAR failed: ${ORT_DL_STATUS}")
+    endif()
+    file(ARCHIVE_EXTRACT INPUT ${ORT_AAR} DESTINATION ${ORT_DIR})
+endif()
+set(ORT_LIB ${ORT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so)
+
 # Shared with StemDJ: copied in by scripts/sync_core.sh (do not edit here).
 set(CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../Core)
+
+# sevagh/demucs.onnx (MIT): STFT in C++, network in ONNX Runtime.
+set(DEMUCS_ONNX_DIR ${CORE_DIR}/third_party/demucs_onnx)
+add_library(demucs_onnx STATIC
+    ${DEMUCS_ONNX_DIR}/dsp.cpp
+    ${DEMUCS_ONNX_DIR}/model_apply.cpp
+    ${DEMUCS_ONNX_DIR}/model_inference.cpp)
+target_include_directories(demucs_onnx PUBLIC
+    ${ORT_DIR}/headers
+    ${demucs_cpp_SOURCE_DIR}/vendor/eigen)
+target_compile_options(demucs_onnx PRIVATE -O3 -ffp-contract=fast -w)
+target_compile_definitions(demucs_onnx PRIVATE NDEBUG)
 
 add_library(karaoke SHARED
     ${CORE_DIR}/StemEngine.cpp
@@ -15,11 +58,12 @@ add_library(karaoke SHARED
     ${CORE_DIR}/WavIO.cpp
     ${CORE_DIR}/Resampler.cpp
     ${CORE_DIR}/Separator.cpp
+    ${CORE_DIR}/OnnxBackend.cpp
     AudioPlayer.cpp
     karaoke_jni.cpp)
 
 target_include_directories(karaoke PRIVATE ${CORE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(karaoke PRIVATE -Wall -Wextra -O2)
-target_link_libraries(karaoke oboe::oboe log android)
+target_link_libraries(karaoke demucs_onnx ${ORT_LIB} oboe::oboe log android)
 # Android 15+ devices may use 16 KB pages.
 target_link_options(karaoke PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

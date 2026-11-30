@@ -1,6 +1,9 @@
 package com.znikang.karaoke
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,10 +52,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -84,6 +90,15 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
     }
     val onPick = { pick.launch(arrayOf("audio/*")) }
 
+    // Android 13+: the separation progress notification needs permission (it runs either way).
+    val context = LocalContext.current
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     KeepScreenOn(s.playing)
     MaterialTheme(colorScheme = Colors) {
         // Decided by the window we actually get, not the Configuration: on a
@@ -108,7 +123,7 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
                 s.title.ifEmpty { "還沒點歌" },
                 color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             )
-            StatusLine(s)
+            StatusLine(s, vm)
             Spacer(Modifier.height(12.dp))
             Transport(s, vm)
             Spacer(Modifier.height(16.dp))
@@ -153,7 +168,7 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
                         color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    StatusLine(s)
+                    StatusLine(s, vm)
                 }
                 Transport(s, vm)
                 Spacer(Modifier.height(8.dp))
@@ -168,13 +183,33 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
 }
 
 @Composable
-private fun StatusLine(s: KaraokeState) {
+private fun StatusLine(s: KaraokeState, vm: KaraokeViewModel) {
     when (s.status) {
         KaraokeState.Status.Loading -> Column {
             Text(s.message, color = TextDim, fontSize = 13.sp)
             LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.width(200.dp).padding(top = 4.dp))
         }
         KaraokeState.Status.Error -> Text(s.message, color = Color(0xFFFF6B6B), fontSize = 13.sp)
+        KaraokeState.Status.Ready -> when (val sep = s.separation) {
+            is SepState.Running -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("${sep.stage} ${(sep.progress * 100).toInt()}%（先放原曲）", color = TextDim, fontSize = 13.sp)
+                    LinearProgressIndicator(progress = { sep.progress }, modifier = Modifier.width(200.dp).padding(top = 4.dp))
+                }
+                TextButton(onClick = vm::stopSeparation) { Text("停止") }
+            }
+            is SepState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (sep.message == "已取消") "已停止分離人聲" else "分離失敗：${sep.message}",
+                    color = TextDim, fontSize = 13.sp, maxLines = 2,
+                )
+                TextButton(onClick = vm::retrySeparation) { Text("重新分離") }
+            }
+            is SepState.Done -> if (s.hasVocalStem) {
+                Text("人聲／伴奏已分好（${sep.seconds.toInt()} 秒）", color = TextDim, fontSize = 13.sp)
+            }
+            null -> {}
+        }
         else -> {}
     }
 }
@@ -219,9 +254,15 @@ private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
 private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
     val ready = s.status == KaraokeState.Status.Ready
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        // 原唱／伴唱 needs the vocals stem (separation, coming next).
+        // 原唱／伴唱 needs the vocals stem (after separation).
         FilledTonalButton(onClick = { vm.setVocals(!s.vocalsOn) }, enabled = ready && s.hasVocalStem) {
-            Text(if (!s.hasVocalStem) "原唱（分軌後可切）" else if (s.vocalsOn) "原唱" else "伴唱")
+            Text(
+                when {
+                    s.hasVocalStem -> if (s.vocalsOn) "原唱" else "伴唱"
+                    s.separation is SepState.Running -> "原唱（分離中）"
+                    else -> "原唱"
+                },
+            )
         }
         Button(onClick = onPick, enabled = s.status != KaraokeState.Status.Loading) { Text("點歌") }
     }

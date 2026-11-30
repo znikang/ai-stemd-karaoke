@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 # Builds the debug APK on your own computer.
 #   git clone https://github.com/znikang/ai-stemd-karaoke && cd ai-stemd-karaoke && ./build_local.sh
-# Gradle wrapper (Gradle 8.11.1, downloaded on first run) on JDK 17 or 21.
+# Downloads the separation model into app/src/main/assets, then the Gradle
+# wrapper (Gradle 8.11.1, downloaded on first run) on JDK 17 or 21.
 # Installs to a USB-connected phone with --install.
 set -euo pipefail
 cd "$(dirname "$0")"
+# htdemucs (ONNX, split in parts) from StemDJ's release, packaged in the APK.
+A=app/src/main/assets
+mkdir -p "$A"
+REL=https://github.com/znikang/ai-stemdj/releases/download/models
+get() { [ -s "$A/$1" ] || { echo "下載 $1"; curl -fL --retry 3 -o "$A/$1" "$2"; }; }
+get htdemucs_parts.txt "$REL/htdemucs_parts.txt"
+for p in $(grep '^part ' "$A/htdemucs_parts.txt" | cut -d' ' -f2); do get "$p" "$REL/$p"; done
+
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 [ -f local.properties ] || echo "sdk.dir=$ANDROID_HOME" > local.properties
 

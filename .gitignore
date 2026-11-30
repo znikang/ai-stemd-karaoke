@@ -6,3 +6,5 @@ local.properties
 .cxx/
 .externalNativeBuild/
 app/src/main/assets/*.bin
+app/src/main/assets/*.onnx
+app/src/main/assets/htdemucs_parts.txt
