@@ -10,12 +10,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,6 +42,7 @@ enum class BgTheme(val label: String) {
  */
 @Composable
 fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
+    val animals = if (theme == BgTheme.ANIMALS) rememberAnimalImages() else emptyList()
     val time by produceState(0f) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { value = (it - start) / 1e9f }
@@ -46,7 +51,7 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
         val t = time
         drawRect(Bg)
         when (theme) {
-            BgTheme.ANIMALS -> drawAnimals(t, level)
+            BgTheme.ANIMALS -> drawAnimals(t, level, animals)
             BgTheme.GLOW -> drawGlow(t, level)
             BgTheme.PARTICLES -> drawParticles(t, level)
             BgTheme.STARS -> drawStars(t, level)
@@ -129,17 +134,27 @@ private fun DrawScope.drawStars(t: Float, level: Float) {
 
 // ------------------------------------------------------------------ 小動物
 
-private enum class Animal { CAT, DOG, RABBIT, DUCK, PENGUIN }
-
-private val furs = listOf(
-    Color(0xFFF2B880), Color(0xFFE8E2D6), Color(0xFF9C7A5B), Color(0xFFF5D76E), Color(0xFFBFC6D0), Color(0xFFE59A8C),
+/**
+ * Noto Emoji animals (Google, Apache 2.0, third_party/noto-emoji), all drawn
+ * facing left. Cats come up twice as often.
+ */
+private val ANIMAL_IMAGES = listOf(
+    R.drawable.animal_cat, R.drawable.animal_black_cat, R.drawable.animal_cat, R.drawable.animal_black_cat,
+    R.drawable.animal_dog, R.drawable.animal_poodle, R.drawable.animal_rabbit, R.drawable.animal_duck,
+    R.drawable.animal_penguin, R.drawable.animal_chipmunk, R.drawable.animal_hedgehog, R.drawable.animal_pig,
+    R.drawable.animal_sheep, R.drawable.animal_turtle, R.drawable.animal_rooster, R.drawable.animal_horse,
+    R.drawable.animal_elephant, R.drawable.animal_giraffe,
 )
+
+@Composable
+fun rememberAnimalImages(): List<ImageBitmap> = ANIMAL_IMAGES.map { ImageBitmap.imageResource(it) }
 
 /**
  * Little animals walking across the screen, one after another, forever. They
- * walk on a meadow above the subtitles; the louder the music, the higher they bounce.
+ * walk on a meadow above the subtitles, bobbing and swaying; the louder the
+ * music, the higher they bounce.
  */
-private fun DrawScope.drawAnimals(t: Float, level: Float) {
+private fun DrawScope.drawAnimals(t: Float, level: Float, images: List<ImageBitmap>) {
     val w = size.width
     val h = size.height
     // Evening sky, two hills, the meadow (kept dark: the subtitles sit on it).
@@ -154,26 +169,44 @@ private fun DrawScope.drawAnimals(t: Float, level: Float) {
     val ground = h * 0.6f
     hill(w, h, 0.6f, 0.025f, 1.7f, 0f, Color(0xFF1F4433))
     drawRect(Color(0xFF16301F), Offset(0f, ground + h * 0.03f), Size(w, h))
+    if (images.isEmpty()) return
 
-    val unit = min(w, h) * 0.09f                    // animal size
-    val interval = 2.2f                              // a new animal every 2.2 s
+    val unit = min(w, h) * 0.16f                    // image size
+    val interval = 2.4f                              // a new animal every 2.4 s
     val first = floor((t - 40f) / interval).toInt()
     val last = floor(t / interval).toInt()
     for (k in first..last) {
         if (k < 0) continue
         val born = k * interval
-        val speed = w * (0.055f + 0.04f * rnd(k, 1))   // px per second
-        val s = unit * (0.75f + 0.5f * rnd(k, 2))
-        val dir = if (rnd(k, 3) < 0.5f) 1f else -1f
-        val travelled = (t - born) * speed - 2 * s
-        if (travelled > w + 2 * s) continue
-        val x = if (dir > 0) travelled else w - travelled
-        val y = ground + (rnd(k, 4) - 0.5f) * h * 0.04f
-        val kind = Animal.entries[(rnd(k, 5) * Animal.entries.size).toInt().coerceAtMost(Animal.entries.size - 1)]
-        val fur = furs[(rnd(k, 6) * furs.size).toInt().coerceAtMost(furs.size - 1)]
-        val phase = (t - born) * (5f + 3f * rnd(k, 7)) + k
-        val hop = s * level * 0.5f * abs(sin(phase * 0.5f + k))  // bounce with the music
-        drawAnimal(kind, Offset(x, y - hop), s, phase, fur, dir)
+        val speed = w * (0.05f + 0.035f * rnd(k, 1))   // px per second
+        val s = unit * (0.75f + 0.45f * rnd(k, 2))
+        val dir = if (rnd(k, 3) < 0.5f) 1f else -1f   // 1 = to the right
+        val travelled = (t - born) * speed - s
+        if (travelled > w + s) continue
+        val cx = if (dir > 0) travelled else w - travelled
+        val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.04f
+        val img = images[(rnd(k, 5) * images.size).toInt().coerceAtMost(images.size - 1)]
+        val phase = (t - born) * (6f + 3f * rnd(k, 7)) + k
+        // Walking: a small bob each step, a little sway; music: a bigger hop.
+        val bob = s * 0.05f * abs(sin(phase))
+        val hop = s * level * 0.35f * abs(sin(phase * 0.5f + k))
+        val sway = sin(phase) * 4f
+        val left = cx - s / 2
+        val top = footY - s - bob - hop
+        val pivot = Offset(cx, footY - bob - hop)
+        rotate(sway, pivot) {
+            // The images face left: flip the ones walking right.
+            scale(-dir, 1f, pivot = pivot) {
+                drawImage(
+                    img,
+                    dstOffset = IntOffset(left.toInt(), top.toInt()),
+                    dstSize = IntSize(s.toInt(), s.toInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+        // Shadow on the grass.
+        drawOval(Color.Black.copy(alpha = 0.18f), Offset(cx - s * 0.32f, footY - s * 0.035f), Size(s * 0.64f, s * 0.07f))
     }
 }
 
@@ -190,143 +223,3 @@ private fun DrawScope.hill(w: Float, h: Float, base: Float, amp: Float, waves: F
     }
     drawPath(p, c)
 }
-
-private val ink = Color(0xFF2B2B33)
-
-/** One animal standing on [foot] (x, ground y), [s] = body length, facing [dir] (1 right, -1 left). */
-private fun DrawScope.drawAnimal(kind: Animal, foot: Offset, s: Float, phase: Float, fur: Color, dir: Float) {
-    scale(dir, 1f, pivot = foot) {
-        translate(foot.x, foot.y) {
-            when (kind) {
-                Animal.CAT -> quadruped(s, phase, fur, ears = "pointy", tailUp = true)
-                Animal.DOG -> quadruped(s, phase, fur, ears = "floppy", tailUp = false)
-                Animal.RABBIT -> rabbit(s, phase, fur)
-                Animal.DUCK -> duck(s, phase)
-                Animal.PENGUIN -> penguin(s, phase)
-            }
-        }
-    }
-}
-
-/** Cat / dog: an oval body on four swinging legs, a round head in front. Origin = ground under the body. */
-private fun DrawScope.quadruped(s: Float, phase: Float, fur: Color, ears: String, tailUp: Boolean) {
-    val leg = s * 0.32f
-    val bodyY = -leg - s * 0.22f
-    val stroke = s * 0.09f
-    // legs: front pair and back pair swing opposite
-    for ((i, lx) in listOf(-0.32f, -0.18f, 0.2f, 0.34f).withIndex()) {
-        val sw = sin(phase + if (i % 2 == 0) 0f else PI.toFloat()) * 0.35f
-        val top = Offset(lx * s, bodyY + s * 0.1f)
-        drawLine(fur.darken(0.82f), top, Offset(top.x + sin(sw) * leg, -cos(sw) * 0f), strokeWidth = stroke, cap = StrokeCap.Round)
-    }
-    // tail
-    val wag = sin(phase * (if (tailUp) 1f else 2.5f)) * s * 0.08f
-    val tailBase = Offset(-0.48f * s, bodyY)
-    val tailTip = if (tailUp) Offset(-0.7f * s + wag, bodyY - 0.45f * s) else Offset(-0.75f * s, bodyY - 0.15f * s + wag)
-    drawLine(fur.darken(0.85f), tailBase, tailTip, strokeWidth = stroke, cap = StrokeCap.Round)
-    // body
-    drawOval(fur, Offset(-0.55f * s, bodyY - 0.22f * s), Size(1.1f * s, 0.44f * s))
-    // head
-    val bob = sin(phase * 2) * s * 0.02f
-    val head = Offset(0.55f * s, bodyY - 0.28f * s + bob)
-    val hr = 0.26f * s
-    if (ears == "pointy") {
-        for (ex in listOf(-0.55f, 0.45f)) {
-            val p = Path().apply {
-                moveTo(head.x + ex * hr - 0.25f * hr, head.y - 0.6f * hr)
-                lineTo(head.x + ex * hr + 0.05f * hr, head.y - 1.35f * hr)
-                lineTo(head.x + ex * hr + 0.4f * hr, head.y - 0.65f * hr)
-                close()
-            }
-            drawPath(p, fur.darken(0.9f))
-        }
-    }
-    drawCircle(fur, hr, head)
-    if (ears == "floppy") {
-        drawOval(fur.darken(0.75f), Offset(head.x - 0.95f * hr, head.y - 0.7f * hr), Size(0.5f * hr, 1.1f * hr))
-    }
-    face(head, hr, snout = ears == "floppy")
-}
-
-private fun DrawScope.face(head: Offset, hr: Float, snout: Boolean) {
-    drawCircle(ink, hr * 0.12f, Offset(head.x + 0.3f * hr, head.y - 0.15f * hr))
-    drawCircle(ink, hr * 0.12f, Offset(head.x - 0.15f * hr, head.y - 0.15f * hr))
-    drawCircle(Color(0xFFFF8FA3).copy(alpha = 0.6f), hr * 0.16f, Offset(head.x + 0.45f * hr, head.y + 0.25f * hr))
-    if (snout) drawCircle(ink, hr * 0.13f, Offset(head.x + 0.85f * hr, head.y + 0.05f * hr))
-    else drawCircle(Color(0xFFE5768A), hr * 0.08f, Offset(head.x + 0.75f * hr, head.y + 0.08f * hr))
-}
-
-/** Rabbit: hops along, long ears, a white puff tail. */
-private fun DrawScope.rabbit(s: Float, phase: Float, fur: Color) {
-    val jump = abs(sin(phase * 0.8f)) * s * 0.35f
-    translate(0f, -jump) {
-        val bodyY = -s * 0.42f
-        drawCircle(Color.White, s * 0.12f, Offset(-0.45f * s, bodyY - 0.05f * s))
-        drawOval(fur, Offset(-0.45f * s, bodyY - 0.25f * s), Size(0.85f * s, 0.5f * s))
-        drawOval(fur.darken(0.9f), Offset(-0.25f * s, bodyY + 0.12f * s), Size(0.45f * s, 0.22f * s))
-        val head = Offset(0.42f * s, bodyY - 0.3f * s)
-        val hr = 0.22f * s
-        for (ex in listOf(-0.35f, 0.15f)) {
-            rotate(-10f + ex * 30f, Offset(head.x + ex * hr, head.y - hr)) {
-                drawOval(fur, Offset(head.x + ex * hr - 0.22f * hr, head.y - 2.6f * hr), Size(0.5f * hr, 1.9f * hr))
-                drawOval(Color(0xFFFFB3C1), Offset(head.x + ex * hr - 0.1f * hr, head.y - 2.35f * hr), Size(0.25f * hr, 1.4f * hr))
-            }
-        }
-        drawCircle(fur, hr, head)
-        face(head, hr, snout = false)
-    }
-}
-
-/** Duck: waddles, orange beak and feet. */
-private fun DrawScope.duck(s: Float, phase: Float) {
-    val yellow = Color(0xFFFFD84D)
-    val orange = Color(0xFFFF9F1C)
-    val step = sin(phase)
-    for ((i, fx) in listOf(-0.08f, 0.12f).withIndex()) {
-        val lift = max(0f, if (i == 0) step else -step) * s * 0.08f
-        drawOval(orange, Offset(fx * s - 0.06f * s, -0.06f * s - lift), Size(0.2f * s, 0.07f * s))
-    }
-    rotate(step * 8f, Offset(0f, -0.1f * s)) {
-        drawOval(yellow, Offset(-0.4f * s, -0.62f * s), Size(0.75f * s, 0.52f * s))
-        drawOval(yellow.darken(0.9f), Offset(-0.25f * s, -0.5f * s), Size(0.35f * s, 0.2f * s))
-        val head = Offset(0.25f * s, -0.78f * s)
-        val hr = 0.2f * s
-        drawCircle(yellow, hr, head)
-        val beak = Path().apply {
-            moveTo(head.x + 0.7f * hr, head.y - 0.05f * hr)
-            lineTo(head.x + 1.45f * hr, head.y + 0.15f * hr)
-            lineTo(head.x + 0.7f * hr, head.y + 0.4f * hr)
-            close()
-        }
-        drawPath(beak, orange)
-        drawCircle(ink, hr * 0.13f, Offset(head.x + 0.3f * hr, head.y - 0.2f * hr))
-    }
-}
-
-/** Penguin: upright, waddling, flippers out. */
-private fun DrawScope.penguin(s: Float, phase: Float) {
-    val black = Color(0xFF2A2F3A)
-    val step = sin(phase)
-    for ((i, fx) in listOf(-0.12f, 0.06f).withIndex()) {
-        val lift = max(0f, if (i == 0) step else -step) * s * 0.06f
-        drawOval(Color(0xFFFF9F1C), Offset(fx * s, -0.05f * s - lift), Size(0.16f * s, 0.06f * s))
-    }
-    rotate(step * 7f, Offset(0f, 0f)) {
-        drawOval(black, Offset(-0.25f * s, -0.95f * s), Size(0.5f * s, 0.92f * s))
-        drawOval(Color.White, Offset(-0.15f * s, -0.72f * s), Size(0.32f * s, 0.62f * s))
-        val flap = step * 15f
-        rotate(20f + flap, Offset(-0.22f * s, -0.6f * s)) { drawOval(black, Offset(-0.3f * s, -0.62f * s), Size(0.1f * s, 0.35f * s)) }
-        rotate(-20f - flap, Offset(0.22f * s, -0.6f * s)) { drawOval(black, Offset(0.2f * s, -0.62f * s), Size(0.1f * s, 0.35f * s)) }
-        drawCircle(Color.White, s * 0.05f, Offset(0.08f * s, -0.8f * s))
-        drawCircle(ink, s * 0.03f, Offset(0.09f * s, -0.8f * s))
-        val beak = Path().apply {
-            moveTo(0.14f * s, -0.76f * s)
-            lineTo(0.3f * s, -0.72f * s)
-            lineTo(0.14f * s, -0.69f * s)
-            close()
-        }
-        drawPath(beak, Color(0xFFFF9F1C))
-    }
-}
-
-private fun Color.darken(f: Float) = Color(red * f, green * f, blue * f, alpha)
