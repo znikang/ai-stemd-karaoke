@@ -86,6 +86,21 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     val phone: StateFlow<List<PhoneTrack>?> = _phone
 
 
+    private val _subtitle = MutableStateFlow(
+        SubtitleStyle(Settings.subtitleScale(app), SUBTITLE_THEMES.getOrElse(Settings.subtitleTheme(app)) { SUBTITLE_THEMES[0] }),
+    )
+    val subtitle: StateFlow<SubtitleStyle> = _subtitle
+
+    fun setSubtitleScale(v: Float) {
+        Settings.setSubtitleScale(getApplication(), v)
+        _subtitle.update { it.copy(scale = v) }
+    }
+
+    fun setSubtitleTheme(i: Int) {
+        Settings.setSubtitleTheme(getApplication(), i)
+        _subtitle.update { it.copy(theme = SUBTITLE_THEMES[i]) }
+    }
+
     val npuTest = NpuTester(app, viewModelScope)
     private val _npu = MutableStateFlow(NpuSettings())
     val npu: StateFlow<NpuSettings> = _npu

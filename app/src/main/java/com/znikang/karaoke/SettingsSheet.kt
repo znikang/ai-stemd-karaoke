@@ -1,6 +1,13 @@
 package com.znikang.karaoke
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -24,6 +33,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,6 +60,8 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            SubtitleSettings(vm)
+            HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             Text("分離人聲：NPU 加速", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
                 "用手機的 NPU 分離人聲，點歌後能更快唱伴唱。第一次要先測試（約 5～20 分鐘，"
@@ -81,4 +96,42 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** 字幕: size and colour, with a sample line (half sung) to see it. */
+@Composable
+private fun SubtitleSettings(vm: KaraokeViewModel) {
+    val sub by vm.subtitle.collectAsStateWithLifecycle()
+    Text("字幕", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.fillMaxWidth().background(Color.Black, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = sub.theme.sung)) { append("● 唱到這裡") }
+                withStyle(SpanStyle(color = sub.theme.rest)) { append("還沒唱") }
+            },
+            fontSize = (20 * sub.scale).sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("大小", color = TextDim, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+        for ((label, v) in SUBTITLE_SIZES) {
+            FilterChip(selected = sub.scale == v, onClick = { vm.setSubtitleScale(v) }, label = { Text(label) })
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("顏色", color = TextDim, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+        SUBTITLE_THEMES.forEachIndexed { i, t ->
+            val chosen = sub.theme == t
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { vm.setSubtitleTheme(i) }) {
+                Box(
+                    Modifier.size(30.dp)
+                        .border(if (chosen) 3.dp else 1.dp, if (chosen) TextMain else TextDim, CircleShape)
+                        .padding(4.dp)
+                        .background(t.sung, CircleShape),
+                )
+                Text(t.name, color = if (chosen) TextMain else TextDim, fontSize = 11.sp)
+            }
+        }
+    }
+    Text("字幕會盡量放大；選「大」「特大」時，太長的句子還是會縮到塞得下。", color = TextDim, fontSize = 12.sp)
 }

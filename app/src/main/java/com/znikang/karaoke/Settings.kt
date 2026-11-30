@@ -21,6 +21,12 @@ object Settings {
     fun npuSummary(c: Context): String? = prefs(c).getString("npuSummary", null)
     fun setNpuSummary(c: Context, v: String?) = prefs(c).edit().putString("npuSummary", v).apply()
 
+    /** 字幕: size (times the automatic size) and colour theme (index in SUBTITLE_THEMES). */
+    fun subtitleScale(c: Context): Float = prefs(c).getFloat("subtitleScale", 1.0f)
+    fun setSubtitleScale(c: Context, v: Float) = prefs(c).edit().putFloat("subtitleScale", v).apply()
+    fun subtitleTheme(c: Context): Int = prefs(c).getInt("subtitleTheme", 0)
+    fun setSubtitleTheme(c: Context, v: Int) = prefs(c).edit().putInt("subtitleTheme", v).apply()
+
     /** The plan to separate with now: "" = CPU. */
     fun separationConfig(c: Context): String = npuConfig(c)?.takeIf { useNpu(c) } ?: ""
 }

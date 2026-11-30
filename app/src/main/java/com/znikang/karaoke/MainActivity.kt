@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,7 +114,10 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
     var lyricsSheet by remember { mutableStateOf(false) }  // 歌詞: search / timing
     val onLyrics = { lyricsSheet = true }
 
+    val subtitle by vm.subtitle.collectAsStateWithLifecycle()
+
     KeepScreenOn(s.playing)
+    CompositionLocalProvider(LocalSubtitle provides subtitle) {
     MaterialTheme(colorScheme = Colors) {
         // Decided by the window we actually get, not the Configuration: on a
         // Fold the Configuration was not updated when folding back to the cover
@@ -127,6 +131,7 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         if (settings) SettingsSheet(vm) { settings = false }
         if (songList) SongListSheet(vm, onPick) { songList = false }
         if (lyricsSheet) LyricsSheet(vm) { lyricsSheet = false }
+    }
     }
 }
 

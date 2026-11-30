@@ -74,7 +74,7 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
         val l = s.lyrics
         if (l == null || !l.hasSync) {
             // No timed lyrics (yet): the title, and what the lyrics work is doing.
-            val style = ktvStyle((h * 0.085f).coerceIn(18f, 72f))
+            val style = ktvStyle((h * 0.085f * LocalSubtitle.current.scale).coerceIn(18f, 96f))
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (w * 0.06f).dp, vertical = (h * 0.08f).dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -93,11 +93,12 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
 @Composable
 private fun BoxWithConstraintsScope.KtvSubtitles(l: SongLyrics, positionSec: Float, vocal: BooleanArray?, w: Float, h: Float) {
     run {
+        val sub = LocalSubtitle.current
         val f = KtvLayout.frame(l, (positionSec * 1000).toLong(), vocal)
-        // Big as the stage allows, but the longer of the two lines must fit the width.
+        // Big as the stage allows (times the 設定 size), but the longer of the two lines must fit the width.
         val em = maxOf(emWidth(f.top), emWidth(f.bottom), 8f)
-        val size = minOf(h * 0.1f, w * 0.86f / em).coerceIn(14f, 96f)
-        val style = ktvStyle(size)
+        val size = minOf(h * 0.1f * sub.scale, w * 0.88f / em).coerceIn(14f, 120f)
+        val style = ktvStyle(size).copy(color = sub.theme.rest)
         if (f.label != null) {
             Text(
                 f.label, color = TextMain.copy(alpha = 0.85f), fontSize = (size * 0.55f).sp, fontWeight = FontWeight.Bold,
@@ -108,8 +109,8 @@ private fun BoxWithConstraintsScope.KtvSubtitles(l: SongLyrics, positionSec: Flo
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (w * 0.05f).dp, vertical = (h * 0.07f).dp),
             verticalArrangement = Arrangement.spacedBy((size * 0.35f).dp),
         ) {
-            KtvRow(f.top, style, TextAlign.Start, if (f.dots > 0 && f.dotsRow == 0) f.dots else 0)
-            KtvRow(f.bottom, style, TextAlign.End, if (f.dots > 0 && f.dotsRow == 1) f.dots else 0)
+            KtvRow(f.top, style, sub.theme, TextAlign.Start, if (f.dots > 0 && f.dotsRow == 0) f.dots else 0)
+            KtvRow(f.bottom, style, sub.theme, TextAlign.End, if (f.dots > 0 && f.dotsRow == 1) f.dots else 0)
         }
     }
 }
@@ -125,14 +126,14 @@ private fun ktvStyle(size: Float) = TextStyle(
 
 /** One subtitle row: countdown dots, then the line, the sung part filled with the KTV colour. */
 @Composable
-private fun KtvRow(line: KtvLine?, style: TextStyle, align: TextAlign, dots: Int) {
+private fun KtvRow(line: KtvLine?, style: TextStyle, theme: SubtitleTheme, align: TextAlign, dots: Int) {
     if (line == null) {
         Text("", style = style)
         return
     }
     val text = buildAnnotatedString {
-        if (dots > 0) withStyle(SpanStyle(color = Accent)) { append("●".repeat(dots) + " ") }
-        for ((c, done) in line.pieces) withStyle(SpanStyle(color = lerp(TextMain, Accent, done))) { append(c) }
+        if (dots > 0) withStyle(SpanStyle(color = theme.sung)) { append("●".repeat(dots) + " ") }
+        for ((c, done) in line.pieces) withStyle(SpanStyle(color = lerp(theme.rest, theme.sung, done))) { append(c) }
     }
     OutlinedText(text, style, align)
 }
