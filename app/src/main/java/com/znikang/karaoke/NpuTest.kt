@@ -29,6 +29,14 @@ data class NpuTestState(
  * The plan is saved only if it is really faster than the CPU.
  */
 class NpuTester(private val app: Context, private val scope: CoroutineScope) {
+    companion object {
+        /** The NPU path needs a Qualcomm Snapdragon (Hexagon) and an arm64 build (as in StemDJ). */
+        fun supported(): Boolean =
+            Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" &&
+                ((Build.VERSION.SDK_INT >= 31 && Build.SOC_MANUFACTURER.equals("QTI", ignoreCase = true)) ||
+                    Build.HARDWARE.startsWith("qcom", ignoreCase = true))
+    }
+
     private val _state = MutableStateFlow(NpuTestState())
     val state: StateFlow<NpuTestState> = _state
 

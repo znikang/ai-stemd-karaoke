@@ -47,6 +47,11 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
                     + "測試在另一個程序裡跑，就算 NPU 出錯也不會影響播放）。NPU 分離中途出錯會自動改用 CPU。",
                 color = TextDim, fontSize = 13.sp,
             )
+            if (!NpuTester.supported()) {
+                Text("這支手機沒有支援的 NPU（需要 Qualcomm Snapdragon），用 CPU 分離。", color = TextMain, fontSize = 14.sp)
+                Spacer(Modifier.height(24.dp))
+                return@Column
+            }
             Text(npu.summary ?: "還沒測試", color = TextMain, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("用 NPU 分離", color = TextMain, modifier = Modifier.weight(1f))
