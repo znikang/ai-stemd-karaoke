@@ -29,7 +29,7 @@ object Settings {
 
     /** 預設背景 (songs without their own). */
     fun bgTheme(c: Context): BgTheme =
-        prefs(c).getString("bgTheme", null)?.let { n -> BgTheme.entries.firstOrNull { it.name == n } } ?: BgTheme.ANIMALS
+        prefs(c).getString("bgTheme", null)?.let { n -> BgTheme.entries.firstOrNull { it.name == n } } ?: BgTheme.GLOW
     fun setBgTheme(c: Context, t: BgTheme) = prefs(c).edit().putString("bgTheme", t.name).apply()
 
     /** The plan to separate with now: "" = CPU. */

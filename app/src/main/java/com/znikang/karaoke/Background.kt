@@ -34,7 +34,6 @@ enum class BgTheme(val label: String) {
     GLOW("漸層流動"),
     PARTICLES("粒子"),
     STARS("星空"),
-    CATS("貓咪剪影"),
 }
 
 /**
@@ -56,7 +55,6 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
             BgTheme.GLOW -> drawGlow(t, level)
             BgTheme.PARTICLES -> drawParticles(t, level)
             BgTheme.STARS -> drawStars(t, level)
-            BgTheme.CATS -> drawCatSilhouettes(t, level)
         }
     }
 }
