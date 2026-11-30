@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.widget.Toast
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -169,10 +170,16 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** 點歌: plays at once if nothing is playing, else goes to the end of the queue. */
     fun request(key: String) {
         val st = _state.value
-        val idle = st.status == KaraokeState.Status.Empty || st.status == KaraokeState.Status.Error ||
-            (!st.playing && st.duration > 0 && st.position >= st.duration - 0.5f)
+        val ended = !st.playing && st.duration > 0 && st.position >= st.duration - 0.5f
+        val idle = st.status == KaraokeState.Status.Empty || st.status == KaraokeState.Status.Error || ended
+        // The same song only once: already waiting, or being sung now.
+        val at = _queue.value.indexOf(key)
+        if (at >= 0) return toast("已經在排隊（第 ${at + 1} 首）")
+        if (key == songKey && !idle) return toast("正在唱這首")
         if (idle && _queue.value.isEmpty()) play(key) else setQueue(_queue.value + key)
     }
+
+    private fun toast(msg: String) = Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
 
     /** 插播: to the top of the queue. */
     fun insertNext(key: String) = setQueue(listOf(key) + (_queue.value - key))
