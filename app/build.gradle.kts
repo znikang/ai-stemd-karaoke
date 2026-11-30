@@ -1,0 +1,87 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.znikang.karaoke"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.znikang.karaoke"
+        minSdk = 26
+        targetSdk = 35
+        val commit = runCatching {
+            val p = ProcessBuilder("git", "rev-parse", "--short=7", "HEAD").directory(rootDir).start()
+            p.inputStream.bufferedReader().readText().trim().takeIf { p.waitFor() == 0 && it.isNotEmpty() }
+        }.getOrNull() ?: "local"
+        // Minutes since mid-2025: always grows, so a new build installs over the old one.
+        versionCode = ((System.currentTimeMillis() / 60_000L) - 29_000_000L).toInt()
+        val builtAt = String.format("%tm-%<td %<tH:%<tM", System.currentTimeMillis())
+        versionName = "local $commit · $builtAt"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")  // phones, emulator
+        }
+        externalNativeBuild {
+            cmake {
+                // Oboe's prefab package requires the shared C++ runtime.
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+            }
+        }
+    }
+
+    // Fixed debug key so every build installs over the previous one.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        prefab = true // lets CMake find_package(oboe)
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("com.google.oboe:oboe:1.9.3")
+
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+}

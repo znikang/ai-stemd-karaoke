@@ -1,0 +1,261 @@
+package com.znikang.karaoke
+
+import android.app.Activity
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { KaraokeApp() }
+    }
+}
+
+private val Colors = darkColorScheme(
+    primary = Accent,
+    onPrimary = Color.White,
+    background = Bg,
+    surface = Panel,
+    onBackground = TextMain,
+    onSurface = TextMain,
+)
+
+@Composable
+fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
+    val s by vm.state.collectAsStateWithLifecycle()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.import(uri)
+    }
+    val onPick = { pick.launch(arrayOf("audio/*")) }
+
+    // Landscape, or a Fold opened up: the whole screen is the stage.
+    val cfg = LocalConfiguration.current
+    val wide = cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 600
+
+    KeepScreenOn(s.playing)
+    Immersive(wide)
+    MaterialTheme(colorScheme = Colors) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+            if (wide) WideLayout(s, vm, onPick) else PortraitLayout(s, vm, onPick)
+        }
+    }
+}
+
+/** 手機直式: stage on top, controls below. */
+@Composable
+private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Stage(s, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text(
+                s.title.ifEmpty { "還沒點歌" },
+                color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
+            StatusLine(s)
+            Spacer(Modifier.height(12.dp))
+            Transport(s, vm)
+            Spacer(Modifier.height(16.dp))
+            TransportButtons(s, vm)
+            Spacer(Modifier.height(16.dp))
+            SongButtons(s, vm, onPick)
+        }
+    }
+}
+
+/** 橫式／折疊機打開: full-screen stage, controls float on top (tap to show / hide). */
+@Composable
+private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+    var controls by remember { mutableStateOf(true) }
+    // Hide the controls a few seconds after the last tap while singing.
+    LaunchedEffect(controls, s.playing) {
+        if (controls && s.playing) {
+            delay(4000)
+            controls = false
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().clickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null,
+        ) { controls = !controls },
+    ) {
+        Stage(s, Modifier.fillMaxSize())
+        AnimatedVisibility(
+            visible = controls || s.status != KaraokeState.Status.Ready,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Bg.copy(alpha = 0.92f))))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 32.dp, vertical = 20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.title.ifEmpty { "還沒點歌" },
+                        color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusLine(s)
+                }
+                Transport(s, vm)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TransportButtons(s, vm)
+                    Spacer(Modifier.weight(1f))
+                    SongButtons(s, vm, onPick)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(s: KaraokeState) {
+    when (s.status) {
+        KaraokeState.Status.Loading -> Column {
+            Text(s.message, color = TextDim, fontSize = 13.sp)
+            LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.width(200.dp).padding(top = 4.dp))
+        }
+        KaraokeState.Status.Error -> Text(s.message, color = Color(0xFFFF6B6B), fontSize = 13.sp)
+        else -> {}
+    }
+}
+
+@Composable
+private fun Transport(s: KaraokeState, vm: KaraokeViewModel) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val enabled = s.status == KaraokeState.Status.Ready && s.duration > 0f
+    Slider(
+        value = dragging ?: s.position.coerceIn(0f, s.duration.coerceAtLeast(0.01f)),
+        onValueChange = { dragging = it },
+        onValueChangeFinished = { dragging?.let(vm::seekTo); dragging = null },
+        valueRange = 0f..s.duration.coerceAtLeast(0.01f),
+        enabled = enabled,
+        colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+    )
+    Row(Modifier.fillMaxWidth()) {
+        Text(fmt(dragging ?: s.position), color = TextDim, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        Text(fmt(s.duration), color = TextDim, fontSize = 12.sp)
+    }
+}
+
+/** −10 秒, 播放／暫停, +10 秒. */
+@Composable
+private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
+    val ready = s.status == KaraokeState.Status.Ready
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalButton(onClick = { vm.skip(-10f) }, enabled = ready) { Text("−10 秒") }
+        Button(
+            onClick = vm::togglePlay, enabled = ready,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+            modifier = Modifier.height(52.dp).width(120.dp),
+        ) { Text(if (s.playing) "暫停" else "播放", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        FilledTonalButton(onClick = { vm.skip(10f) }, enabled = ready) { Text("+10 秒") }
+    }
+}
+
+/** 原唱／伴唱 and 點歌. */
+@Composable
+private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit) {
+    val ready = s.status == KaraokeState.Status.Ready
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 原唱／伴唱 needs the vocals stem (separation, coming next).
+        FilledTonalButton(onClick = { vm.setVocals(!s.vocalsOn) }, enabled = ready && s.hasVocalStem) {
+            Text(if (!s.hasVocalStem) "原唱（分軌後可切）" else if (s.vocalsOn) "原唱" else "伴唱")
+        }
+        Button(onClick = onPick, enabled = s.status != KaraokeState.Status.Loading) { Text("點歌") }
+    }
+}
+
+private fun fmt(sec: Float): String {
+    val t = sec.toInt().coerceAtLeast(0)
+    return "%d:%02d".format(t / 60, t % 60)
+}
+
+@Composable
+private fun KeepScreenOn(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(on) {
+        view.keepScreenOn = on
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
+/** Full screen (bars hidden, swipe to peek) on the wide stage. */
+@Composable
+private fun Immersive(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(on) {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            val c = WindowCompat.getInsetsController(window, view)
+            if (on) {
+                c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                c.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                c.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {}
+    }
+}

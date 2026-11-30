@@ -1,0 +1,37 @@
+# 卡拉OK（StemKaraoke）
+
+用自己的歌唱 KTV：分出人聲和伴奏，原唱／伴唱一鍵切換，畫面放字幕和背景影片，可以直接看手機，也可以接電視。
+
+和 [StemDJ](https://github.com/znikang/ai-stemdj) 共用播放引擎（C++ Core：播放、Keylock、拍點），但是獨立的 App。
+
+## 現在的進度
+
+- [x] Android 骨架：Kotlin + Compose，Oboe 播放（StemDJ 的引擎）
+- [x] 點歌：選一首音樂檔，解碼後直接播放
+- [x] 版面：手機直式（上面畫面、下面控制）；橫式和折疊機打開時全螢幕畫面，點一下叫出控制
+- [ ] 分人聲／伴奏、原唱／伴唱切換
+- [ ] KTV 字幕（雙行、逐字變色、前奏倒數）
+- [ ] 背景影片、接電視、點歌排隊
+
+## 麥克風
+
+人聲**不經過手機**：麥克風接混音器或 KTV 音箱，App 只放伴奏，所以 App 不要求麥克風權限。
+
+## Build
+
+```
+./build_local.sh            # app/build/outputs/apk/debug/app-debug.apk
+./build_local.sh --install  # 裝到用 USB 接著的手機
+```
+
+需要 Android SDK（預設 `~/Library/Android/sdk`）和 JDK 17 或 21。
+
+## 共用的程式
+
+`Core/`、`app/src/main/cpp/AudioPlayer.*` 和 `AudioDecoder.kt` 是從 StemDJ 複製來的，不要在這裡改：在 ai-stemdj 改好後執行
+
+```
+scripts/sync_core.sh ../ai-stemdj
+```
+
+`Core/SYNCED_FROM` 記錄是從哪個 commit 複製的。

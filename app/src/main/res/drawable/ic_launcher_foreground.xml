@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two KTV subtitle lines, the first one half sung (pink), on the 108dp canvas
+     (keep inside the 66dp safe circle). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- line 1: sung part -->
+    <path android:fillColor="#FF4F8B"
+        android:pathData="M30,42 h22 a5,5 0 0 1 0,10 h-22 a5,5 0 0 1 0,-10 z" />
+    <!-- line 1: rest -->
+    <path android:fillColor="#E9EBEE"
+        android:pathData="M52,42 h18 a5,5 0 0 1 0,10 h-18 z" />
+    <!-- line 2, from the right -->
+    <path android:fillColor="#9AA1AB"
+        android:pathData="M42,58 h32 a5,5 0 0 1 0,10 h-32 a5,5 0 0 1 0,-10 z" />
+    <!-- note -->
+    <path android:fillColor="#FF4F8B"
+        android:pathData="M33,62 a4,4 0 1 0 0.01,0 z M36,63 v-10 h2 v10 z" />
+</vector>
