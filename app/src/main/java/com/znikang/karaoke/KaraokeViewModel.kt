@@ -125,7 +125,11 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Lyrics of the current song: progress text, and load them when they are made.
         viewModelScope.launch {
+            var lastLyrics = emptyMap<String, String>()
             SeparationStatus.lyrics.collect { all ->
+                if (all.any { (k, v) -> v == SeparationStatus.LYRICS_DONE && lastLyrics[k] != v } ||
+                    all.any { (k, v) -> v == SeparationService.NO_LYRICS && lastLyrics[k] != v }) refreshSongs()
+                lastLyrics = all
                 val key = songKey ?: return@collect
                 val msg = all[key] ?: return@collect
                 if (msg == SeparationStatus.LYRICS_DONE) loadLyrics(key) else _state.update { it.copy(lyricsStatus = msg) }
@@ -202,6 +206,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             refreshSongs()
             _adding.value = "找歌詞 ${i + 1}/${items.size}：$title"
             fetchLrclib(item.key, item.tags)
+            refreshSongs()
             if (!Songs.isSeparated(app, item.key) && SeparationStatus.states.value[item.key] !is SepState.Running) {
                 SeparationService.enqueue(app, item.key, title)
             }
@@ -405,6 +410,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             }
             SeparationStatus.setLyrics(key, "")
             _state.update { it.copy(lyrics = null, lyricsStatus = "") }
+            refreshSongs()
             loadLyrics(key)  // shows them at once; queues Whisper timing if the song is separated
         }
     }

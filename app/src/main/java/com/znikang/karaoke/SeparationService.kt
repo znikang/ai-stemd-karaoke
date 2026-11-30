@@ -153,7 +153,11 @@ class SeparationService : Service() {
             val key = intent.getStringExtra(EXTRA_KEY)
             if (key != null && key != current && key in queued) {
                 cancelled.add(key)
-                SeparationStatus.send(this, key, SepState.Failed("已取消"))
+                if (queue.firstOrNull { it.key == key }?.lyricsOnly == true) {
+                    SeparationStatus.sendLyrics(this, key, "歌詞失敗：已取消")
+                } else {
+                    SeparationStatus.send(this, key, SepState.Failed("已取消"))
+                }
             } else if (key == null || key == current) {
                 cancelRequested.set(true)
                 NativeBridge.cancelSeparation(App.instance.native)

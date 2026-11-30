@@ -33,13 +33,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** 歌單 (to sing) / 曲庫 / 分離 (separation queue) tabs. [controls] (portrait only) is a first tab. */
+/** 歌單 (to sing) / 曲庫 / 處理中 (separation + lyrics timing queue) tabs. [controls] (portrait only) is a first tab. */
 @Composable
 fun SongPanel(
     vm: KaraokeViewModel,
@@ -49,12 +52,14 @@ fun SongPanel(
 ) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val sep by SeparationStatus.states.collectAsStateWithLifecycle()
-    val separating = sep.values.count { it is SepState.Running }
+    val lyricsWork by SeparationStatus.lyrics.collectAsStateWithLifecycle()
+    val separating = sep.values.count { it is SepState.Running } +
+        lyricsWork.values.count { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
     val tabs = listOfNotNull(
         if (controls != null) "控制" else null,
         "歌單（${queue.size}）",
         "曲庫",
-        if (separating > 0) "分離（$separating）" else "分離",
+        if (separating > 0) "處理中（$separating）" else "處理中",
     )
     var tab by rememberSaveable { mutableIntStateOf(0) }
     if (tab >= tabs.size) tab = 0
@@ -172,48 +177,71 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
     }
 }
 
-/** 分離: the song being separated first, then the ones waiting, in order. */
+/** 處理中: separation and Whisper lyrics timing, the one running first, then the ones waiting. */
 @Composable
 private fun SeparationList(vm: KaraokeViewModel) {
     val sep by SeparationStatus.states.collectAsStateWithLifecycle()
+    val lyricsWork by SeparationStatus.lyrics.collectAsStateWithLifecycle()
     val songs by vm.songs.collectAsStateWithLifecycle()
     val byKey = songs.associateBy { it.key }
-    val running = sep.entries.filter { it.value is SepState.Running }
-        .sortedBy { if ((it.value as SepState.Running).stage == "排隊中") 1 else 0 }  // stable: keeps queue order
-    if (running.isEmpty()) {
-        Text("沒有歌在分離。加入曲庫的歌會自動排隊分離人聲。", color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+    // (key, what, waiting): separating, then lyrics timing; the running ones first, order kept.
+    val rows = (sep.entries.filter { it.value is SepState.Running }.map { e ->
+        val st = e.value as SepState.Running
+        Triple(e.key, if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%", st.stage == "排隊中")
+    } + lyricsWork.entries.filter { it.value.isNotEmpty() && !SeparationService.lyricsFinished(it.value) }.map { e ->
+        Triple(e.key, if (e.value == SeparationService.LYRICS_WAITING) "等對歌詞時間" else e.value, e.value == SeparationService.LYRICS_WAITING)
+    }).sortedBy { if (it.third) 1 else 0 }
+    if (rows.isEmpty()) {
+        Text("沒有歌在處理。加入曲庫的歌會自動排隊分離人聲，分好再用 Whisper 對歌詞時間。",
+            color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         return
     }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        itemsIndexed(running, key = { _, e -> e.key }) { i, e ->
-            val st = e.value as SepState.Running
+        itemsIndexed(rows) { i, (key, what, _) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
                 Text("${i + 1}", color = TextDim, fontSize = 14.sp, modifier = Modifier.width(28.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(byKey[e.key]?.title ?: e.key, color = TextMain, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%",
-                        color = TextDim, fontSize = 12.sp,
-                    )
+                    Text(byKey[key]?.title ?: key, color = TextMain, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(what, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                TextButton(onClick = { vm.stopSeparation(e.key) }) { Text("停止") }
+                TextButton(onClick = { vm.stopSeparation(key) }) { Text("停止") }
             }
             HorizontalDivider(color = Panel)
         }
     }
 }
 
-/** 已分好 / 分離中 37% / 等分離 / 分離失敗. */
+/** Two facts per song: 伴唱 (separation) and 歌詞, e.g. "伴唱可用 · 逐字歌詞". */
 @Composable
 private fun SepLabel(song: Song?, st: SepState?) {
-    val (text, color) = when {
+    val lyricsWork by SeparationStatus.lyrics.collectAsStateWithLifecycle()
+    val (sep, sepColor) = when {
         song?.separated == true || st is SepState.Done -> "伴唱可用" to Color(0xFF4CC38A)
         st is SepState.Running -> (if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%") to TextDim
         st is SepState.Failed -> (if (st.message == "已取消") "沒有分離（只有原唱）" else "分離失敗") to Color(0xFFFF6B6B)
         else -> "只有原唱" to TextDim
     }
-    Text(text, color = color, fontSize = 12.sp)
+    val work = song?.let { lyricsWork[it.key] }?.takeIf { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
+    val lyrics = when {
+        work != null -> if (work == SeparationService.LYRICS_WAITING) "等對歌詞時間" else "對歌詞時間中"
+        song == null -> ""
+        song.lyrics == Songs.LYRICS_WORDS -> "逐字歌詞"
+        song.lyrics == Songs.LYRICS_LINES -> "逐行歌詞"
+        song.lyrics == Songs.LYRICS_NOT_FOUND -> "沒有歌詞"
+        else -> "還沒有歌詞"
+    }
+    val lyricsColor = if (song?.lyrics == Songs.LYRICS_WORDS || song?.lyrics == Songs.LYRICS_LINES) Color(0xFF4CC38A) else TextDim
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = sepColor)) { append(sep) }
+            if (lyrics.isNotEmpty()) {
+                withStyle(SpanStyle(color = TextDim)) { append(" · ") }
+                withStyle(SpanStyle(color = lyricsColor)) { append(lyrics) }
+            }
+        },
+        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }

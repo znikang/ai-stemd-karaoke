@@ -5,8 +5,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 
-/** A song in the library (曲庫). */
-data class Song(val key: String, val title: String, val added: Long, val separated: Boolean)
+/** A song in the library (曲庫). [lyrics]: see [Songs.LYRICS_NONE] etc. */
+data class Song(val key: String, val title: String, val added: Long, val separated: Boolean, val lyrics: Int = Songs.LYRICS_NONE)
 
 /**
  * Where things live on disk:
@@ -17,6 +17,11 @@ data class Song(val key: String, val title: String, val added: Long, val separat
  *   files/models/htdemucs*              the model, copied out of the APK once
  */
 object Songs {
+    const val LYRICS_NOT_FOUND = -1  // looked, none found or heard (lyrics.none)
+    const val LYRICS_NONE = 0        // none yet
+    const val LYRICS_LINES = 1       // line timing (LRCLIB)
+    const val LYRICS_WORDS = 2       // word timing (Whisper on the vocals)
+
     fun root(c: Context) = File(c.filesDir, "songs").apply { mkdirs() }
     fun dir(c: Context, key: String) = File(root(c), key).apply { mkdirs() }
     fun original(c: Context, key: String) = File(dir(c, key), "original.wav")
@@ -50,9 +55,18 @@ object Songs {
                     title = meta?.optString("title")?.takeIf { it.isNotBlank() } ?: d.name.substringBeforeLast('_'),
                     added = meta?.optLong("added")?.takeIf { it > 0 } ?: d.lastModified(),
                     separated = isSeparated(c, d.name),
+                    lyrics = lyricsLevel(d),
                 )
             }
             .sortedByDescending { it.added }
+
+    private fun lyricsLevel(d: File): Int {
+        val f = File(d, "lyrics.json")
+        if (!f.isFile) return if (File(d, "lyrics.none").exists()) LYRICS_NOT_FOUND else LYRICS_NONE
+        // SongLyrics.toJson writes "words" only when there is word timing.
+        val words = f.readText().contains("\"words\"")
+        return if (words) LYRICS_WORDS else LYRICS_LINES
+    }
 
     fun delete(c: Context, key: String) {
         File(root(c), key).deleteRecursively()
