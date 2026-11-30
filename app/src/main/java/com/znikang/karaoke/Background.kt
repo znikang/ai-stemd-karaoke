@@ -7,6 +7,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -15,7 +16,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -30,8 +33,10 @@ import kotlin.math.sin
 
 /** 背景 themes, drawn live every frame (nothing rendered ahead, nothing stored). */
 enum class BgTheme(val label: String) {
-    ANIMALS("小動物"),
+    /** 輪播: the others in turn, every [ROTATE_S] s, crossfading. */
+    AUTO("輪播"),
     GLOW("漸層流動"),
+    ANIMALS("小動物"),
     PARTICLES("粒子"),
     STARS("星空"),
 }
@@ -40,9 +45,19 @@ enum class BgTheme(val label: String) {
  * The stage background: [theme] animated by the frame clock, pulsing with the
  * music's [level] (0..1). Only the draw phase runs per frame.
  */
+/** 輪播: how long each theme stays, and the crossfade. */
+private const val ROTATE_S = 45f
+private const val FADE_S = 2f
+private val ROTATION = listOf(BgTheme.GLOW, BgTheme.PARTICLES, BgTheme.STARS, BgTheme.ANIMALS)
+
+/**
+ * The stage background: [theme] animated by the frame clock, pulsing with the
+ * music's [level] (0..1). Only the draw phase runs per frame.
+ */
 @Composable
 fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
-    val animals = if (theme == BgTheme.ANIMALS) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
+    val needAnimals = theme == BgTheme.ANIMALS || theme == BgTheme.AUTO
+    val animals = if (needAnimals) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
     val time by produceState(0f) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { value = (it - start) / 1e9f }
@@ -50,12 +65,32 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val t = time
         drawRect(Bg)
-        when (theme) {
-            BgTheme.ANIMALS -> drawAnimals(t, level, animals)
-            BgTheme.GLOW -> drawGlow(t, level)
-            BgTheme.PARTICLES -> drawParticles(t, level)
-            BgTheme.STARS -> drawStars(t, level)
+        if (theme != BgTheme.AUTO) {
+            drawTheme(theme, t, level, animals)
+            return@Canvas
         }
+        val n = floor(t / ROTATE_S).toInt()
+        val inTheme = t - n * ROTATE_S
+        val now = ROTATION[n % ROTATION.size]
+        drawTheme(now, t, level, animals)
+        // The last FADE_S seconds: the next one fades in over it.
+        val fade = (inTheme - (ROTATE_S - FADE_S)) / FADE_S
+        if (fade > 0f) {
+            val next = ROTATION[(n + 1) % ROTATION.size]
+            drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = fade.coerceIn(0f, 1f) }) }
+            drawRect(Bg)
+            drawTheme(next, t, level, animals)
+            drawIntoCanvas { it.restore() }
+        }
+    }
+}
+
+private fun DrawScope.drawTheme(theme: BgTheme, t: Float, level: Float, animals: AnimalImages) {
+    when (theme) {
+        BgTheme.ANIMALS -> drawAnimals(t, level, animals)
+        BgTheme.GLOW, BgTheme.AUTO -> drawGlow(t, level)
+        BgTheme.PARTICLES -> drawParticles(t, level)
+        BgTheme.STARS -> drawStars(t, level)
     }
 }
 

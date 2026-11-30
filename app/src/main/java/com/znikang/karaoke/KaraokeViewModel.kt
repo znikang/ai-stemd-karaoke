@@ -40,7 +40,7 @@ data class KaraokeState(
     val separation: SepState? = null,
     val lyrics: SongLyrics? = null,
     val vocal: BooleanArray? = null,
-    val bg: BgTheme = BgTheme.GLOW,  // 背景 of this song  // singing per 0.1 s in the vocals (間奏, line ends)
+    val bg: BgTheme = BgTheme.AUTO,  // 背景 of this song  // singing per 0.1 s in the vocals (間奏, line ends)
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
