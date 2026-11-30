@@ -42,7 +42,7 @@ enum class BgTheme(val label: String) {
  */
 @Composable
 fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier) {
-    val animals = if (theme == BgTheme.ANIMALS) rememberAnimalImages() else emptyList()
+    val animals = if (theme == BgTheme.ANIMALS) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
     val time by produceState(0f) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { value = (it - start) / 1e9f }
