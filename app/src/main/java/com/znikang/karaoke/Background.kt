@@ -1,13 +1,18 @@
 package com.znikang.karaoke
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,18 +22,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -37,7 +42,7 @@ import kotlin.math.sin
 
 /** 背景 themes, drawn live every frame (nothing rendered ahead, nothing stored). */
 enum class BgTheme(val label: String) {
-    /** 輪播: the others in turn, every [ROTATE_S] s, crossfading. */
+    /** 輪播: the others in turn — at the song's section changes, else every [ROTATE_S] s. */
     AUTO("輪播"),
     GLOW("漸層流動"),
     ANIMALS("小動物"),
@@ -45,66 +50,133 @@ enum class BgTheme(val label: String) {
     STARS("星空"),
 }
 
-/**
- * The stage background: [theme] animated by the frame clock, pulsing with the
- * music's [level] (0..1). Only the draw phase runs per frame.
- */
-/** 輪播: how long each theme stays, and the crossfade. */
+/** 輪播 without a song (or without beats): how long each theme stays, and the crossfade. */
 private const val ROTATE_S = 45f
 private const val FADE_S = 2f
+/** 輪播 at a section change (or 換背景 while a song plays): a quick crossfade and a flash. */
+private const val SWITCH_FADE_S = 0.6f
 private val ROTATION = listOf(BgTheme.GLOW, BgTheme.PARTICLES, BgTheme.STARS, BgTheme.ANIMALS)
 
+/** The song as the background follows it: its music map, where it is, and how much to move (隨音樂, 0..1). */
+class MusicInput(val map: MusicMap, val position: Float, val playing: Boolean, val tempo: Float, val amount: Float)
+
+/** Play position between the engine polls (~30 Hz): last polled position + time since, at the 速度. */
+private class Anchor { var pos = 0f; var at = 0L; var playing = false }
+
 /**
- * The stage background: [theme] animated by the frame clock, pulsing with the
- * music's [level] (0..1). Only the draw phase runs per frame.
+ * The stage background: [theme] animated by the frame clock. With [music]
+ * (a song with a music map, 隨音樂 on) it pulses on the beats, glows with
+ * the drums / bass / other / vocals, flashes on drum hits, and 輪播 changes
+ * theme where the song changes section. Otherwise it pulses with the output
+ * [level] (0..1). Only the draw phase runs per frame.
  */
 @Composable
-fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip: Int = 0) {
+fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip: Int = 0, music: MusicInput? = null) {
     val needAnimals = theme == BgTheme.ANIMALS || theme == BgTheme.AUTO
     val animals = if (needAnimals) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
-    val timeState = produceState(0f) {
-        val start = withFrameNanos { it }
-        while (true) withFrameNanos { value = (it - start) / 1e9f }
+    val frameState = produceState(0L) { while (true) withFrameNanos { value = it } }
+    val frame by frameState
+    val start = remember { System.nanoTime() }
+    val anchor = remember { Anchor() }
+    SideEffect {
+        if (music != null && (music.position != anchor.pos || music.playing != anchor.playing)) {
+            anchor.pos = music.position
+            anchor.playing = music.playing
+            anchor.at = System.nanoTime()
+        }
     }
-    val time by timeState
-    // 換背景: jump the rotation to the start of the crossfade into the next theme.
+    // Paused: the music stops moving the picture (gently).
+    val live by animateFloatAsState(if (music?.playing == true) 1f else 0f, tween(700), label = "live")
+    val songMode = music != null && music.map.hasBeats
+    val songModeNow by rememberUpdatedState(songMode)
+    // 換背景: no song: jump the timed rotation to the crossfade; with a song: one theme on, from now.
     var shift by remember { mutableFloatStateOf(0f) }
+    var offset by remember { mutableIntStateOf(0) }
+    var manualAt by remember { mutableFloatStateOf(-1e6f) }
     LaunchedEffect(skip) {
         if (skip == 0) return@LaunchedEffect
-        val r = timeState.value + shift
-        val inTheme = r - floor(r / ROTATE_S) * ROTATE_S
-        if (inTheme < ROTATE_S - FADE_S) shift += (ROTATE_S - FADE_S) - inTheme
+        val t = (frameState.value - start) / 1e9f
+        if (songModeNow) {
+            offset++
+            manualAt = t
+        } else {
+            val r = t + shift
+            val inTheme = r - floor(r / ROTATE_S) * ROTATE_S
+            if (inTheme < ROTATE_S - FADE_S) shift += (ROTATE_S - FADE_S) - inTheme
+        }
     }
     Canvas(modifier) {
-        val t = time
-        drawRect(Bg)
-        if (theme != BgTheme.AUTO) {
-            drawTheme(theme, t, level, animals)
-            return@Canvas
+        val t = (frame - start) / 1e9f
+        val m = music
+        val p = if (m == null) Pulse.fromLevel(level) else {
+            val pos = if (m.playing) anchor.pos + ((System.nanoTime() - anchor.at) / 1e9f).coerceIn(0f, 0.25f) * m.tempo else anchor.pos
+            blend(m.map.pulse(pos, live * m.amount), level)
         }
-        val r = t + shift
-        val n = floor(r / ROTATE_S).toInt()
-        val inTheme = r - n * ROTATE_S
-        val now = ROTATION[n % ROTATION.size]
-        drawTheme(now, t, level, animals)
-        // The last FADE_S seconds: the next one fades in over it.
-        val fade = (inTheme - (ROTATE_S - FADE_S)) / FADE_S
-        if (fade > 0f) {
-            val next = ROTATION[(n + 1) % ROTATION.size]
-            drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = fade.coerceIn(0f, 1f) }) }
-            drawRect(Bg)
-            drawTheme(next, t, level, animals)
-            drawIntoCanvas { it.restore() }
+        drawRect(Bg)
+        var flash = 0f
+        if (theme != BgTheme.AUTO) {
+            drawTheme(theme, t, p, animals)
+        } else if (songMode) {
+            val n = p.section + offset
+            val since = min(p.sinceSwitch, t - manualAt)
+            val now = ROTATION[Math.floorMod(n, ROTATION.size)]
+            if (since < SWITCH_FADE_S) {
+                drawTheme(ROTATION[Math.floorMod(n - 1, ROTATION.size)], t, p, animals)
+                layer(since / SWITCH_FADE_S) { drawTheme(now, t, p, animals) }
+            } else {
+                drawTheme(now, t, p, animals)
+            }
+            flash = 0.22f * (1f - since / 0.5f).coerceIn(0f, 1f) * max(p.amount, 0.4f)
+        } else {
+            val r = t + shift
+            val n = floor(r / ROTATE_S).toInt()
+            val inTheme = r - n * ROTATE_S
+            drawTheme(ROTATION[n % ROTATION.size], t, p, animals)
+            // The last FADE_S seconds: the next one fades in over it.
+            val fade = (inTheme - (ROTATE_S - FADE_S)) / FADE_S
+            if (fade > 0f) layer(fade) { drawTheme(ROTATION[(n + 1) % ROTATION.size], t, p, animals) }
+        }
+        // Drum hits (and bar starts) light the stage a little; soft on purpose.
+        val shown = if (theme == BgTheme.AUTO && songMode) ROTATION[Math.floorMod(p.section + offset, ROTATION.size)] else theme
+        val soft = if (shown == BgTheme.ANIMALS) 0.4f else 1f
+        flash += p.amount * soft * (0.09f * p.hit + if (p.downbeat) 0.05f * p.beatPulse else 0f)
+        if (flash > 0.004f) {
+            val c = Offset(size.width / 2, size.height * 0.45f)
+            drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = flash.coerceAtMost(0.3f)), Color.Transparent), c, max(size.width, size.height) * 0.75f))
         }
     }
 }
 
-private fun DrawScope.drawTheme(theme: BgTheme, t: Float, level: Float, animals: AnimalImages) {
-    when (theme) {
-        BgTheme.ANIMALS -> drawAnimals(t, level, animals)
-        BgTheme.GLOW, BgTheme.AUTO -> drawGlow(t, level)
-        BgTheme.PARTICLES -> drawParticles(t, level)
-        BgTheme.STARS -> drawStars(t, level)
+/** The map's levels while playing, sliding back to the output peak when paused or 隨音樂 is low. */
+private fun blend(p: Pulse, level: Float): Pulse {
+    val a = p.amount
+    fun mix(x: Float, fallback: Float) = fallback + (x - fallback) * a
+    return p.copy(
+        drums = mix(p.drums, level), bass = mix(p.bass, level), other = mix(p.other, level),
+        vocals = mix(p.vocals, level * 0.5f), hit = p.hit * a, beatPulse = p.beatPulse * a,
+    )
+}
+
+/** Draws [block] on its own layer at [alpha] (crossfades). */
+private fun DrawScope.layer(alpha: Float, block: DrawScope.() -> Unit) {
+    drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint().apply { this.alpha = alpha.coerceIn(0f, 1f) }) }
+    drawRect(Bg)
+    block()
+    drawIntoCanvas { it.restore() }
+}
+
+private fun DrawScope.drawTheme(theme: BgTheme, t: Float, p: Pulse, animals: AnimalImages) {
+    if (theme == BgTheme.ANIMALS) {
+        drawAnimals(t, p, animals)
+        return
+    }
+    // The whole picture breathes in a little on each beat.
+    scale(1f + 0.025f * p.beatPulse, Offset(size.width / 2, size.height / 2)) {
+        when (theme) {
+            BgTheme.GLOW, BgTheme.AUTO, BgTheme.ANIMALS -> drawGlow(t, p)
+            BgTheme.PARTICLES -> drawParticles(t, p)
+            BgTheme.STARS -> drawStars(t, p)
+        }
     }
 }
 
@@ -118,66 +190,108 @@ internal fun rnd(seed: Int, salt: Int): Float {
 
 // ------------------------------------------------------------------ 漸層流動
 
-private fun DrawScope.drawGlow(t: Float, level: Float) {
+/** Glow colours; with beats they move on every 4 bars. */
+private val PALETTES = listOf(
+    listOf(Accent, Glow2, Color(0xFF8E5BFF)),
+    listOf(Color(0xFFFFB13C), Color(0xFFFF4F8B), Color(0xFFFFE066)),
+    listOf(Color(0xFF2EE6C5), Color(0xFF5B8CFF), Color(0xFFB45BFF)),
+)
+
+private fun palette(p: Pulse): List<Color> {
+    if (!p.hasBeats || p.amount <= 0f) return PALETTES[0]
+    val phrase = Math.floorDiv(p.bar, 4)
+    val now = PALETTES[Math.floorMod(phrase, PALETTES.size)]
+    val prev = PALETTES[Math.floorMod(phrase - 1, PALETTES.size)]
+    // Over the first beat of the phrase.
+    val f = if (Math.floorMod(p.bar, 4) == 0 && p.downbeat) p.beatFrac else 1f
+    return List(3) { lerp(prev[it], now[it], f) }
+}
+
+private fun DrawScope.drawGlow(t: Float, p: Pulse) {
     val w = size.width
     val h = size.height
     val r = max(w, h)
     val a = t / 24f * 2 * PI
+    val (k1, k2, k3) = palette(p)
     val c1 = Offset(w * (0.3f + 0.2f * cos(a).toFloat()), h * (0.4f + 0.25f * sin(a).toFloat()))
     val c2 = Offset(w * (0.7f + 0.2f * cos(a + PI).toFloat()), h * (0.6f + 0.25f * sin(a * 2).toFloat()))
     val c3 = Offset(w * (0.5f + 0.3f * sin(a * 0.7).toFloat()), h * (0.2f + 0.15f * cos(a * 1.3).toFloat()))
-    drawRect(Brush.radialGradient(listOf(Accent.copy(alpha = 0.25f + 0.45f * level), Color.Transparent), c1, r * (0.45f + 0.2f * level)))
-    drawRect(Brush.radialGradient(listOf(Glow2.copy(alpha = 0.22f + 0.35f * level), Color.Transparent), c2, r * (0.45f + 0.15f * level)))
-    drawRect(Brush.radialGradient(listOf(Color(0xFF8E5BFF).copy(alpha = 0.15f + 0.25f * level), Color.Transparent), c3, r * 0.35f))
+    // Bass: the big one swells. Other (keys, guitars, pads): the second. Vocals: the third.
+    drawRect(Brush.radialGradient(listOf(k1.copy(alpha = 0.22f + 0.45f * p.bass), Color.Transparent), c1, r * (0.42f + 0.22f * p.bass + 0.05f * p.beatPulse)))
+    drawRect(Brush.radialGradient(listOf(k2.copy(alpha = 0.2f + 0.38f * p.other), Color.Transparent), c2, r * (0.42f + 0.16f * p.other)))
+    drawRect(Brush.radialGradient(listOf(k3.copy(alpha = 0.12f + 0.35f * p.vocals), Color.Transparent), c3, r * (0.3f + 0.12f * p.vocals)))
 }
 
 // ------------------------------------------------------------------ 粒子
 
-private fun DrawScope.drawParticles(t: Float, level: Float) {
+private fun DrawScope.drawParticles(t: Float, p: Pulse) {
     val w = size.width
     val h = size.height
+    val center = Offset(w / 2, h / 2)
     drawRect(Brush.verticalGradient(listOf(Color(0xFF0B0D1A), Color(0xFF1A1030))))
+    // A ring from the middle on each bar start.
+    if (p.downbeat && p.beatPulse > 0.02f) {
+        val rr = max(w, h) * (0.05f + 0.6f * p.beatFrac)
+        drawCircle(Color.White.copy(alpha = 0.22f * p.beatPulse), rr, center, style = Stroke(width = min(w, h) * 0.006f))
+    }
     val colors = listOf(Accent, Glow2, Color(0xFFFFC93C), Color(0xFF3DDC84))
+    val burst = 0.07f * p.beatPulse + 0.04f * p.hit   // pushed out from the middle on the beat
     for (i in 0 until 90) {
         val speed = 0.02f + 0.05f * rnd(i, 1)                     // screen heights per second, upwards
-        val y = h * (1.1f - ((rnd(i, 2) + t * speed) % 1.2f))
-        val x = w * rnd(i, 3) + sin(t * (0.3f + rnd(i, 4)) + i) * w * 0.02f
+        var y = h * (1.1f - ((rnd(i, 2) + t * speed) % 1.2f))
+        var x = w * rnd(i, 3) + sin(t * (0.3f + rnd(i, 4)) + i) * w * 0.02f
+        x += (x - center.x) * burst
+        y += (y - center.y) * burst
         val twinkle = 0.5f + 0.5f * sin(t * (1.5f + 2 * rnd(i, 5)) + i * 1.7f)
-        val rad = min(w, h) * (0.004f + 0.01f * rnd(i, 6)) * (1f + level * 0.8f)
+        val rad = min(w, h) * (0.004f + 0.01f * rnd(i, 6)) * (1f + p.bass * 0.8f)
         val c = colors[i % colors.size]
-        drawCircle(c.copy(alpha = (0.15f + 0.6f * twinkle) * (0.5f + 0.5f * level)), rad * 3, Offset(x, y))
+        drawCircle(c.copy(alpha = ((0.15f + 0.6f * twinkle) * (0.5f + 0.5f * p.other)).coerceAtMost(1f)), rad * 3, Offset(x, y))
         drawCircle(Color.White.copy(alpha = 0.4f + 0.5f * twinkle), rad, Offset(x, y))
     }
 }
 
 // ------------------------------------------------------------------ 星空
 
-private fun DrawScope.drawStars(t: Float, level: Float) {
+private fun DrawScope.drawStars(t: Float, p: Pulse) {
     val w = size.width
     val h = size.height
     drawRect(Brush.verticalGradient(listOf(Color(0xFF050814), Color(0xFF101A3A), Color(0xFF1E1438))))
+    val beat = floor(p.phase).toInt()
     for (i in 0 until 160) {
         val depth = 0.3f + 0.7f * rnd(i, 1)
         val x = ((rnd(i, 2) * w - t * w * 0.006f * depth) % w + w) % w
         val y = rnd(i, 3) * h * 0.9f
         val tw = 0.55f + 0.45f * sin(t * (0.8f + 2.5f * rnd(i, 4)) + i)
-        val rad = min(w, h) * 0.0025f * depth * (1f + 0.6f * level)
+        val rad = min(w, h) * 0.0025f * depth * (1f + 0.6f * p.other)
         drawCircle(Color.White.copy(alpha = (0.3f + 0.7f * tw) * depth), rad, Offset(x, y))
+        // On each beat a few stars flare (more when the drums are loud).
+        if (p.beatPulse > 0.02f && rnd(i, beat) < 0.05f + 0.1f * p.drums) {
+            drawCircle(Color.White.copy(alpha = 0.35f * p.beatPulse), rad * 5, Offset(x, y))
+        }
     }
-    // A shooting star every ~7 s.
-    val k = floor(t / 7f).toInt()
-    val p = t / 7f - k
-    if (p < 0.18f) {
+    // A shooting star: every 4 bars on the bar start with a song, else every ~7 s.
+    val k: Int
+    val q: Float
+    if (p.hasBeats && p.amount > 0.3f) {
+        // Across the sky over the first 2 beats of every 4th bar.
+        k = Math.floorDiv(p.bar, 4)
+        val into = Math.floorMod(p.bar, 4) * 4 + p.beatInBar + p.beatFrac
+        q = into / 2f * 0.18f
+    } else {
+        k = floor(t / 7f).toInt()
+        q = t / 7f - k
+    }
+    if (q < 0.18f) {
         val sx = w * (0.15f + 0.6f * rnd(k, 7))
         val sy = h * (0.05f + 0.3f * rnd(k, 8))
-        val head = Offset(sx + w * 0.35f * (p / 0.18f), sy + h * 0.15f * (p / 0.18f))
+        val head = Offset(sx + w * 0.35f * (q / 0.18f), sy + h * 0.15f * (q / 0.18f))
         val tail = Offset(head.x - w * 0.08f, head.y - h * 0.035f)
         drawLine(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.9f)), tail, head), tail, head,
             strokeWidth = min(w, h) * 0.004f, cap = StrokeCap.Round)
     }
-    // A moon.
+    // A moon, its halo with the bass.
     val m = Offset(w * 0.82f, h * 0.18f)
-    drawCircle(Color(0xFFFFF4D6).copy(alpha = 0.12f + 0.1f * level), min(w, h) * 0.16f, m)
+    drawCircle(Color(0xFFFFF4D6).copy(alpha = 0.1f + 0.15f * p.bass), min(w, h) * (0.14f + 0.04f * p.bass), m)
     drawCircle(Color(0xFFFFF4D6), min(w, h) * 0.07f, m)
 }
 
@@ -204,12 +318,14 @@ fun rememberAnimalImages(): AnimalImages =
     AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height })
 
 /** A bright day: sky, sun, drifting clouds, green hills, the meadow the subtitles sit on. */
-private fun DrawScope.daySky(t: Float) {
+
+/** A bright day: sky, sun (its glow with the bass), drifting clouds, green hills, the meadow the subtitles sit on. */
+private fun DrawScope.daySky(t: Float, p: Pulse) {
     val w = size.width
     val h = size.height
     drawRect(Brush.verticalGradient(listOf(Color(0xFF7EC8F2), Color(0xFFBFE6FA), Color(0xFFE6F6FF)), endY = h * 0.62f))
     val sun = Offset(w * 0.84f, h * 0.17f)
-    drawCircle(Color(0xFFFFF1A8).copy(alpha = 0.45f), min(w, h) * 0.13f, sun)
+    drawCircle(Color(0xFFFFF1A8).copy(alpha = 0.35f + 0.3f * p.bass), min(w, h) * (0.12f + 0.04f * p.bass), sun)
     drawCircle(Color(0xFFFFE066), min(w, h) * 0.075f, sun)
     for (i in 0 until 5) {
         val cw = w * (0.12f + 0.08f * rnd(i, 21))
@@ -226,46 +342,54 @@ private fun DrawScope.daySky(t: Float) {
 }
 
 /**
- * Little animals crossing the meadow above the subtitles, one after another,
- * forever: they go in little hops (a step, land, a short rest), facing where
- * they go; the louder the music, the higher the hops.
+ * Little animals crossing the meadow above the subtitles, one after another:
+ * they go in little hops (a step, land, a short rest), facing where they go.
+ * With a song they hop to it — landing on every beat (every other beat when
+ * it is fast), a new one every 2 bars, higher when the drums are loud, and
+ * standing still while it is paused. Without one, on their own clock.
  */
-private fun DrawScope.drawAnimals(t: Float, level: Float, set: AnimalImages) {
+private fun DrawScope.drawAnimals(t: Float, p: Pulse, set: AnimalImages) {
     val w = size.width
     val h = size.height
-    daySky(t)
+    daySky(t, p)
     if (set.images.isEmpty()) return
     val ground = h * 0.6f
     val unit = min(w, h) * 0.12f                    // a cat's height
-    val interval = 3.2f                              // a new animal every 3.2 s
-    val first = floor((t - 60f) / interval).toInt()
-    val last = floor(t / interval).toInt()
+    val onBeat = p.hasBeats
+    // Clock: beats (with a song) or seconds.
+    val clock: Double = if (onBeat) p.phase else t.toDouble()
+    val interval = if (onBeat) 8.0 else 3.2          // a new animal every 8 beats / 3.2 s
+    val perHop = if (p.period < 0.4f) 2.0 else 1.0   // beats per hop
+    val first = floor((clock - (if (onBeat) 260.0 else 60.0)) / interval).toInt()
+    val last = floor(clock / interval).toInt()
     for (k in first..last) {
-        if (k < 0) continue
-        val i = (rnd(k, 5) * set.images.size).toInt().coerceAtMost(set.images.size - 1)
+        val i = (rnd(k, 5) * set.images.size).toInt().coerceIn(0, set.images.size - 1)
         val img = set.images[i]
         val hgt = unit * set.heights[i] * (0.9f + 0.2f * rnd(k, 2))
         val wid = hgt * img.width / img.height
         val dir = if (rnd(k, 3) < 0.5f) 1f else -1f   // 1 = to the right
-        // Hops: each takes [hopT] s, moving [stride] px; the last 30 % of it is a rest on the ground.
-        val hopT = 0.42f + 0.18f * rnd(k, 6)
         val stride = wid * (0.22f + 0.1f * rnd(k, 1))
-        val age = t - k * interval
-        val n = floor(age / hopT)
-        val p = age / hopT - n
-        val move = if (p < 0.7f) smooth(p / 0.7f) else 1f
-        val travelled = (n + move) * stride - wid
+        val age = clock - k * interval
+        if (age < 0) continue
+        // u counts hops; the airborne 70 % of each ends exactly on the beat, then a short rest.
+        val u = if (onBeat) age / perHop + 0.7 else age / (0.42 + 0.18 * rnd(k, 6))
+        val n = floor(u)
+        val q = (u - n).toFloat()
+        val move = if (q < 0.7f) smooth(q / 0.7f) else 1f
+        val travelled = ((n + move) * stride).toFloat() - wid
         if (travelled > w + wid) continue
         val cx = if (dir > 0) travelled else w - travelled
         val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.035f
-        val air = if (p < 0.7f) sin(PI.toFloat() * p / 0.7f) else 0f
-        val lift = air * hgt * (0.08f + 0.22f * level)
+        val air = if (q < 0.7f) sin(PI.toFloat() * q / 0.7f) else 0f
+        val jump = if (onBeat) (0.06f + 0.26f * p.drums) * p.amount else 0.08f + 0.22f * p.drums
+        val lift = air * hgt * jump
         // Shadow on the grass, smaller while in the air.
-        val sh = 1f - 0.4f * air
+        val sh = 1f - 0.4f * air * (jump / 0.3f).coerceAtMost(1f)
         drawOval(Color.Black.copy(alpha = 0.16f), Offset(cx - wid * 0.38f * sh, footY - hgt * 0.03f), Size(wid * 0.76f * sh, hgt * 0.06f))
         val pivot = Offset(cx, footY)
-        // A little squash on landing.
-        val squash = if (p >= 0.7f) 1f - 0.06f * sin(PI.toFloat() * (p - 0.7f) / 0.3f) else 1f
+        // A little squash on landing (bigger on a hard beat).
+        val squashBy = if (onBeat) 0.04f + 0.06f * p.drums * p.amount else 0.06f
+        val squash = if (q >= 0.7f) 1f - squashBy * sin(PI.toFloat() * (q - 0.7f) / 0.3f) else 1f
         scale(-dir, squash, pivot = pivot) {
             drawImage(
                 img,

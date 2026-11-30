@@ -153,6 +153,11 @@ private fun BackgroundSettings(vm: KaraokeViewModel) {
     }
     Text("其他歌預設", color = TextDim, fontSize = 13.sp)
     ThemeChips(default) { vm.setDefaultBg(it); default = it }
+    Text("隨音樂動（拍點脈動、鼓點閃光、段落換背景）", color = TextDim, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((label, v) in listOf("關" to 0f, "柔和" to 0.5f, "熱鬧" to 1f))
+            FilterChip(selected = s.bgMusic == v, onClick = { vm.setBgMusic(v) }, label = { Text(label) })
+    }
 }
 
 @Composable

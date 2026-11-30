@@ -32,6 +32,10 @@ object Settings {
         prefs(c).getString("bgTheme", null)?.let { n -> BgTheme.entries.firstOrNull { it.name == n } } ?: BgTheme.AUTO
     fun setBgTheme(c: Context, t: BgTheme) = prefs(c).edit().putString("bgTheme", t.name).apply()
 
+    /** 隨音樂: how much the background follows the beats and the stems (0 = 關, 0.5 = 柔和, 1 = 熱鬧). */
+    fun bgMusic(c: Context): Float = prefs(c).getFloat("bgMusic", 1f)
+    fun setBgMusic(c: Context, v: Float) = prefs(c).edit().putFloat("bgMusic", v).apply()
+
     /** The plan to separate with now: "" = CPU. */
     fun separationConfig(c: Context): String = npuConfig(c)?.takeIf { useNpu(c) } ?: ""
 }

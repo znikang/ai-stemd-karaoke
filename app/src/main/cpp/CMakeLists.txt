@@ -79,6 +79,7 @@ add_library(karaoke SHARED
     ${CORE_DIR}/Separator.cpp
     ${CORE_DIR}/OnnxBackend.cpp
     AudioPlayer.cpp
+    MusicMap.cpp
     karaoke_jni.cpp
     whisper_jni.cpp)
 

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "AudioPlayer.h"
+#include "MusicMap.h"
 #include "OnnxBackend.h"
 #include "Separator.h"  // loadStemFiles, separateWavFile
 #include "WavIO.h"
@@ -368,6 +369,18 @@ FN(jstring, separate)(JNIEnv* env, jobject, jlong h, jstring inWav, jstring outD
         err = e.what();
     }
     if (err.empty()) {
+        // What the background moves to, while the four stems are still here (not fatal).
+        karaoke::MusicMapInput mi;
+        mi.drums = tmp + "/drums.wav";
+        mi.bass = tmp + "/bass.wav";
+        mi.other = tmp + "/other.wav";
+        mi.vocals = tmp + "/vocals.wav";
+        try {
+            const std::string me = karaoke::buildMusicMap(mi, out + "/music.map");
+            if (!me.empty()) LOGE("music map: %s", me.c_str());
+        } catch (const std::exception& e) {
+            LOGE("music map: %s", e.what());
+        }
         err = mixStems({tmp + "/drums.wav", tmp + "/bass.wav", tmp + "/other.wav"}, out + "/instrumental.wav");
         if (err.empty() && std::rename((tmp + "/vocals.wav").c_str(), (out + "/vocals.wav").c_str()) != 0)
             err = "寫不了人聲檔";
@@ -380,3 +393,20 @@ FN(jstring, separate)(JNIEnv* env, jobject, jlong h, jstring inWav, jstring outD
 }
 
 FN(void, cancelSeparation)(JNIEnv*, jobject, jlong h) { N(h)->cancel = true; }
+
+// Music map from one mix (the original, or the instrumental of a song separated
+// before maps existed) plus the vocals if any. Blocking. Null or an error message.
+FN(jstring, buildMusicMap)(JNIEnv* env, jobject, jstring mix, jstring vocals, jstring outPath) {
+    karaoke::MusicMapInput mi;
+    mi.mix = str(env, mix);
+    mi.vocals = str(env, vocals);
+    std::string err;
+    try {
+        err = karaoke::buildMusicMap(mi, str(env, outPath));
+    } catch (const std::bad_alloc&) {
+        err = "記憶體不足";
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
+    return jstr(env, err);
+}

@@ -50,6 +50,9 @@ object NativeBridge {
     external fun separate(handle: Long, inWav: String, outDir: String, listener: ProgressListener?): String?
     external fun cancelSeparation(handle: Long)
 
+    /** music.map (beats, levels, sections) from one mix + vocals ("" = none). Null or an error. */
+    external fun buildMusicMap(mixWav: String, vocalsWav: String, outPath: String): String?
+
     // --- whisper.cpp: word-timed lyrics (whisper_jni.cpp, from StemDJ) ---
     external fun whisperInit(modelPath: String): Long
     external fun whisperFree(ctx: Long)

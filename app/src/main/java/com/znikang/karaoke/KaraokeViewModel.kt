@@ -2,6 +2,7 @@ package com.znikang.karaoke
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import android.content.pm.PackageManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -39,9 +40,11 @@ data class KaraokeState(
     val tempo: Float = 1f,          // 速度
     val separation: SepState? = null,
     val lyrics: SongLyrics? = null,
-    val vocal: BooleanArray? = null,
+    val vocal: BooleanArray? = null,  // singing per 0.1 s in the vocals (間奏, line ends)
     val bg: BgTheme = BgTheme.AUTO,  // 背景 of this song
-    val bgSkip: Int = 0,              // 換背景 presses (輪播 jumps ahead)  // singing per 0.1 s in the vocals (間奏, line ends)
+    val bgSkip: Int = 0,             // 換背景 presses (輪播 jumps ahead)
+    val bgMusic: Float = 1f,         // 隨音樂 0..1
+    val music: MusicMap? = null,     // beats, stem levels, sections of this song
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
@@ -54,7 +57,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private val handle = App.instance.native
     private var streamOpen = false
     private var songKey: String? = null
-    private val _state = MutableStateFlow(KaraokeState())
+    private val _state = MutableStateFlow(KaraokeState(bgMusic = Settings.bgMusic(app), bg = Settings.bgTheme(app)))
     val state: StateFlow<KaraokeState> = _state
 
     private val prefs = app.getSharedPreferences("songs", Context.MODE_PRIVATE)
@@ -111,6 +114,34 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val fixed = BgTheme.entries.filter { it != BgTheme.AUTO }
             setSongBg(fixed[(fixed.indexOf(cur) + 1) % fixed.size])
+        }
+    }
+
+    /** 隨音樂 (設定). */
+    fun setBgMusic(v: Float) {
+        Settings.setBgMusic(getApplication(), v)
+        _state.update { it.copy(bgMusic = v) }
+    }
+
+    /**
+     * music.map of [key] into the state: made when it was separated, else now
+     * from the original (or, for songs separated before maps, the
+     * instrumental + vocals) — a second or two in the background.
+     */
+    private fun loadMusic(key: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val map = withContext(Dispatchers.Default) {
+                val f = MusicMap.file(Songs.dir(app, key))
+                val separated = Songs.isSeparated(app, key)
+                MusicMap.load(f)?.takeIf { it.withVocals || !separated } ?: run {
+                    val mix = if (separated) Songs.instrumental(app, key) else Songs.original(app, key)
+                    val err = NativeBridge.buildMusicMap(mix.path, if (separated) Songs.vocals(app, key).path else "", f.path)
+                    if (err != null) Log.w("Karaoke", "music map: $err")
+                    MusicMap.load(f)
+                }
+            }
+            if (songKey == key) _state.update { it.copy(music = map) }
         }
     }
 
@@ -382,7 +413,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         if (key == songKey) {
             NativeBridge.setPlaying(handle, false)
             songKey = null
-            _state.value = KaraokeState()
+            _state.value = KaraokeState(bgMusic = Settings.bgMusic(getApplication()), bg = Settings.bgTheme(getApplication()))
         }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { Songs.delete(app, key) }
@@ -503,7 +534,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
                     key = keyShift, tempo = 1f, guide = guide, position = 0f,
-                    lyrics = null, lyricsStatus = "", vocal = null, bg = bgFor(key))
+                    lyrics = null, lyricsStatus = "", vocal = null, bg = bgFor(key), music = null)
         }
         loadLyrics(key)
         NativeBridge.setTranspose(handle, keyShift.toFloat())
@@ -524,6 +555,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             }
             setVocalGain(1f, fadeMs = 0)
             startPlaying(0f, true)
+            loadMusic(key)
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
             // The song being sung goes ahead of the others waiting to be separated.
             SeparationService.enqueue(app, key, title, first = true)
@@ -545,6 +577,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             }
             val vocal = withContext(Dispatchers.IO) { VocalActivity.load(app, key) }
             if (songKey == key) _state.update { it.copy(vocal = vocal) }
+            if (songKey == key) loadMusic(key)
             if (songKey != key) return@launch
             if (err != null) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了分離後的檔：$err") }
