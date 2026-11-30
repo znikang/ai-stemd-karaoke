@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,14 +84,14 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
     }
     val onPick = { pick.launch(arrayOf("audio/*")) }
 
-    // Landscape, or a Fold opened up: the whole screen is the stage.
-    val cfg = LocalConfiguration.current
-    val wide = cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 600
-
     KeepScreenOn(s.playing)
-    Immersive(wide)
     MaterialTheme(colorScheme = Colors) {
-        Box(Modifier.fillMaxSize().background(Bg)) {
+        // Decided by the window we actually get, not the Configuration: on a
+        // Fold the Configuration was not updated when folding back to the cover
+        // screen. Landscape, or a Fold opened up: the whole screen is the stage.
+        BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
+            val wide = maxWidth > maxHeight || maxWidth >= 600.dp
+            Immersive(wide)
             if (wide) WideLayout(s, vm, onPick) else PortraitLayout(s, vm, onPick)
         }
     }
