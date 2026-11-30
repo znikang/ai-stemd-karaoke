@@ -319,7 +319,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             setVocalGain(1f, fadeMs = 0)
             startPlaying(0f, true)
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
-            if (SeparationStatus.states.value[key] !is SepState.Running) SeparationService.enqueue(app, key, title)
+            // The song being sung goes ahead of the others waiting to be separated.
+            SeparationService.enqueue(app, key, title, first = true)
         }
     }
 

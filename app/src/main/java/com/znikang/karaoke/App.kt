@@ -40,7 +40,13 @@ class App : Application() {
         while (true) {
             delay(5_000)
             val running = SeparationStatus.states.value.filterValues { it is SepState.Running }
-            if (running.isEmpty() || separationProcessAlive()) continue
+            val lyricsBusy = SeparationStatus.lyrics.value.filterValues { !SeparationService.lyricsFinished(it) }
+            if ((running.isEmpty() && lyricsBusy.isEmpty()) || separationProcessAlive()) continue
+            // Lyrics work that died with the process (or never got there).
+            for (key in lyricsBusy.keys) {
+                if (SystemClock.elapsedRealtime() - SeparationStatus.lyricsUpdate(key) < 15_000) continue
+                SeparationStatus.setLyrics(key, SeparationService.LYRICS_BROKEN)
+            }
             for ((key, st) in running) {
                 if (SystemClock.elapsedRealtime() - SeparationStatus.lastUpdate(key) < 10_000) continue
                 val usedNpu = (st as SepState.Running).npu || Settings.separationConfig(this).isNotEmpty()

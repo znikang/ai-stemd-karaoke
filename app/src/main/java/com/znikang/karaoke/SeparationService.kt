@@ -22,7 +22,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
+import java.util.concurrent.LinkedBlockingDeque
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -59,7 +61,12 @@ object SeparationStatus {
     private val _lyrics = MutableStateFlow<Map<String, String>>(emptyMap())
     val lyrics: StateFlow<Map<String, String>> = _lyrics
     const val LYRICS_DONE = "done"
-    fun setLyrics(key: String, msg: String) = _lyrics.update { it + (key to msg) }
+    private val lyricsUpdated = ConcurrentHashMap<String, Long>()
+    fun lyricsUpdate(key: String): Long = lyricsUpdated[key] ?: 0L
+    fun setLyrics(key: String, msg: String) {
+        lyricsUpdated[key] = SystemClock.elapsedRealtime()
+        _lyrics.update { it + (key to msg) }
+    }
 
     fun sendLyrics(context: Context, key: String, msg: String) {
         context.sendBroadcast(Intent(ACTION).setPackage(context.packageName).putExtra("key", key)
@@ -113,7 +120,8 @@ class SeparationService : Service() {
     private data class Job(val key: String, val title: String, val npuConfig: String, val lyricsOnly: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val queue = Channel<Job>(Channel.UNLIMITED)
+    /** Waiting jobs; the song being sung goes to the front ([EXTRA_FIRST]). */
+    private val queue = LinkedBlockingDeque<Job>()
     private val cancelRequested = AtomicBoolean(false)
     private val queued = ConcurrentHashMap.newKeySet<String>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -130,7 +138,8 @@ class SeparationService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL_ID, "分離人聲", NotificationManager.IMPORTANCE_LOW))
         scope.launch {
-            for (job in queue) {
+            while (isActive) {
+                val job = runInterruptible { queue.take() }
                 queued.remove(job.key)
                 if (cancelled.remove(job.key)) { finishOne(); continue }
                 run(job)
@@ -160,6 +169,11 @@ class SeparationService : Service() {
             if (pending.get() == 0) stopSelf(startId)
             return START_NOT_STICKY
         }
+        val first = intent?.getBooleanExtra(EXTRA_FIRST, false) == true
+        if (key != null && key in queued && first) {
+            // Already waiting: the song being sung moves to the front.
+            queue.firstOrNull { it.key == key }?.let { j -> if (queue.remove(j)) queue.addFirst(j) }
+        }
         if (key == null || key in queued || key == current) {
             if (pending.get() == 0) stopSelf(startId)
             return START_NOT_STICKY
@@ -169,7 +183,8 @@ class SeparationService : Service() {
         queued.add(key)
         if (!intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)) SeparationStatus.send(this, key, SepState.Running("排隊中", 0f))
         val lyricsOnly = intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)
-        queue.trySend(Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly))
+        val job = Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly)
+        if (first) queue.addFirst(job) else queue.addLast(job)
         return START_NOT_STICKY
     }
 
@@ -290,7 +305,6 @@ class SeparationService : Service() {
     override fun onDestroy() {
         cancelRequested.set(true)
         NativeBridge.cancelSeparation(App.instance.native)
-        queue.close()
         scope.cancel()
         super.onDestroy()
     }
@@ -345,26 +359,36 @@ class SeparationService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_NPU = "npu"
         private const val EXTRA_LYRICS_ONLY = "lyricsOnly"
+        private const val EXTRA_FIRST = "first"
         const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
+        const val LYRICS_WAITING = "排隊抓歌詞（正在分離的那首做完就輪到）"
+        const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
+
+        /** A lyrics status that is not going to change by itself. */
+        fun lyricsFinished(msg: String) =
+            msg == SeparationStatus.LYRICS_DONE || msg == NO_LYRICS || msg == LYRICS_BROKEN || msg.startsWith("歌詞失敗")
 
         /** Main process: make the lyrics of a song that is separated already (or re-time them). */
-        fun enqueueLyrics(context: Context, key: String, title: String) {
-            SeparationStatus.setLyrics(key, "排隊抓歌詞")
+        fun enqueueLyrics(context: Context, key: String, title: String, first: Boolean = true) {
+            SeparationStatus.setLyrics(key, LYRICS_WAITING)
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_LYRICS_ONLY, true),
+                    .putExtra(EXTRA_LYRICS_ONLY, true).putExtra(EXTRA_FIRST, first),
             )
         }
 
-        /** Main process: queue [key]; it is separated with the current NPU/CPU setting. */
-        fun enqueue(context: Context, key: String, title: String) {
+        /**
+         * Main process: queue [key]; it is separated with the current NPU/CPU setting.
+         * [first]: the song being sung, ahead of the others (after the one running now).
+         */
+        fun enqueue(context: Context, key: String, title: String, first: Boolean = false) {
             SeparationStatus.titles[key] = title
             SeparationStatus.set(key, SepState.Running("排隊中", 0f))
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_NPU, Settings.separationConfig(context)),
+                    .putExtra(EXTRA_NPU, Settings.separationConfig(context)).putExtra(EXTRA_FIRST, first),
             )
         }
 
