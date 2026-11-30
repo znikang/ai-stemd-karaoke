@@ -74,9 +74,12 @@ private class Anchor { var pos = 0f; var at = 0L; var playing = false }
 fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip: Int = 0, music: MusicInput? = null) {
     val needAnimals = theme == BgTheme.ANIMALS || theme == BgTheme.AUTO
     val animals = if (needAnimals) rememberAnimalImages() else AnimalImages(emptyList(), emptyList())
-    val frameState = produceState(0L) { while (true) withFrameNanos { value = it } }
-    val frame by frameState
-    val start = remember { System.nanoTime() }
+    // Seconds since the first frame (never negative: rotation indices come from it).
+    val timeState = produceState(0f) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { value = (it - start) / 1e9f }
+    }
+    val time by timeState
     val anchor = remember { Anchor() }
     SideEffect {
         if (music != null && (music.position != anchor.pos || music.playing != anchor.playing)) {
@@ -95,7 +98,7 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip
     var manualAt by remember { mutableFloatStateOf(-1e6f) }
     LaunchedEffect(skip) {
         if (skip == 0) return@LaunchedEffect
-        val t = (frameState.value - start) / 1e9f
+        val t = timeState.value
         if (songModeNow) {
             offset++
             manualAt = t
@@ -106,7 +109,7 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip
         }
     }
     Canvas(modifier) {
-        val t = (frame - start) / 1e9f
+        val t = time
         val m = music
         val p = if (m == null) Pulse.fromLevel(level) else {
             val pos = if (m.playing) anchor.pos + ((System.nanoTime() - anchor.at) / 1e9f).coerceIn(0f, 0.25f) * m.tempo else anchor.pos
@@ -131,10 +134,10 @@ fun Background(theme: BgTheme, level: Float, modifier: Modifier = Modifier, skip
             val r = t + shift
             val n = floor(r / ROTATE_S).toInt()
             val inTheme = r - n * ROTATE_S
-            drawTheme(ROTATION[n % ROTATION.size], t, p, animals)
+            drawTheme(ROTATION[Math.floorMod(n, ROTATION.size)], t, p, animals)
             // The last FADE_S seconds: the next one fades in over it.
             val fade = (inTheme - (ROTATE_S - FADE_S)) / FADE_S
-            if (fade > 0f) layer(fade) { drawTheme(ROTATION[(n + 1) % ROTATION.size], t, p, animals) }
+            if (fade > 0f) layer(fade) { drawTheme(ROTATION[Math.floorMod(n + 1, ROTATION.size)], t, p, animals) }
         }
         // Drum hits (and bar starts) light the stage a little; soft on purpose.
         val shown = if (theme == BgTheme.AUTO && songMode) ROTATION[Math.floorMod(p.section + offset, ROTATION.size)] else theme
