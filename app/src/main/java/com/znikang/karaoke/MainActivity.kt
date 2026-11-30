@@ -116,6 +116,10 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
 
     val subtitle by vm.subtitle.collectAsStateWithLifecycle()
 
+    // 接電視: the stage goes to the TV, the phone keeps the controls.
+    val tv = rememberTvDisplay()
+    if (tv != null) TvPresentation(tv, vm)
+
     KeepScreenOn(s.playing)
     CompositionLocalProvider(LocalSubtitle provides subtitle) {
     MaterialTheme(colorScheme = Colors) {
@@ -123,9 +127,10 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         // Fold the Configuration was not updated when folding back to the cover
         // screen. Landscape, or a Fold opened up: the whole screen is the stage.
         BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
-            val wide = maxWidth > maxHeight || maxWidth >= 600.dp
+            // With a TV the phone is the remote: the controls layout, whatever its shape.
+            val wide = tv == null && (maxWidth > maxHeight || maxWidth >= 600.dp)
             Immersive(wide)
-            if (wide) WideLayout(s, vm, onSongList, onSettings, onLyrics) else PortraitLayout(s, vm, onPick, onSettings, onLyrics)
+            if (wide) WideLayout(s, vm, onSongList, onSettings, onLyrics) else PortraitLayout(s, vm, onPick, onSettings, onLyrics, tv)
         }
         // Kept out of the floating controls, which hide themselves while singing.
         if (settings) SettingsSheet(vm) { settings = false }
@@ -137,9 +142,13 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
 
 /** 手機直式: stage on top, controls below. */
 @Composable
-private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit, onLyrics: () -> Unit) {
+private fun PortraitLayout(
+    s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit, onLyrics: () -> Unit,
+    tv: android.view.Display? = null,
+) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Stage(s, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        if (tv != null) TvBanner(tv, s, Modifier.fillMaxWidth().height(120.dp))
+        else Stage(s, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         Spacer(Modifier.height(16.dp))
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text(
