@@ -23,6 +23,9 @@ object Songs {
     fun instrumental(c: Context, key: String) = File(dir(c, key), "instrumental.wav")
     fun vocals(c: Context, key: String) = File(dir(c, key), "vocals.wav")
 
+    /** Written when no lyrics could be found or heard (e.g. an instrumental). */
+    fun noLyricsMark(c: Context, key: String) = File(dir(c, key), "lyrics.none")
+
     fun saveMeta(c: Context, key: String, title: String) {
         val f = File(dir(c, key), "meta.json")
         val added = runCatching { JSONObject(f.readText()).optLong("added") }.getOrNull()?.takeIf { it > 0 }

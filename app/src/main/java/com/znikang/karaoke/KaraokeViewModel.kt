@@ -36,6 +36,8 @@ data class KaraokeState(
     val key: Int = 0,               // 升降 Key, semitones
     val tempo: Float = 1f,          // 速度
     val separation: SepState? = null,
+    val lyrics: SongLyrics? = null,
+    val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
 ) {
     enum class Status { Empty, Loading, Ready, Error }
 }
@@ -51,6 +53,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<KaraokeState> = _state
 
     private val prefs = app.getSharedPreferences("songs", Context.MODE_PRIVATE)
+    private val lyricsStore = LyricsStore(app)
     private var vocalGain = 1f       // what the vocals stem is set to now (for the fade)
     private var fade: Job? = null
 
@@ -111,6 +114,14 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 delay(if (_state.value.playing) 33L else 200L)
             }
         }
+        // Lyrics of the current song: progress text, and load them when they are made.
+        viewModelScope.launch {
+            SeparationStatus.lyrics.collect { all ->
+                val key = songKey ?: return@collect
+                val msg = all[key] ?: return@collect
+                if (msg == SeparationStatus.LYRICS_DONE) loadLyrics(key) else _state.update { it.copy(lyricsStatus = msg) }
+            }
+        }
         // Separation of the current song: progress, and switch to 伴奏 + 人聲 when it is done.
         viewModelScope.launch {
             var doneKeys = emptySet<String>()
@@ -148,6 +159,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                             if (!tmp.renameTo(wav)) error("無法寫入")
                         }
                         Songs.saveMeta(app, key, title)
+                        // Title / artist from the file's tags (or "Artist - Title"), for LRCLIB.
+                        if (lyricsStore.loadTags(key) == null) lyricsStore.saveTags(key, readSongTags(app, uri, name))
                         null
                     } catch (e: Exception) {
                         e.message ?: e.toString()
@@ -236,6 +249,43 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { _songs.value = withContext(Dispatchers.IO) { Songs.list(app) } }
     }
 
+    /**
+     * lyrics.json of [key] into the state. A separated song without lyrics
+     * gets them made (LRCLIB + Whisper on its vocals, in the separation process).
+     */
+    private fun loadLyrics(key: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val (l, none) = withContext(Dispatchers.IO) { lyricsStore.load(key) to Songs.noLyricsMark(app, key).exists() }
+            if (songKey != key) return@launch
+            _state.update {
+                it.copy(lyrics = l, lyricsStatus = when {
+                    l != null -> ""
+                    none -> SeparationService.NO_LYRICS
+                    else -> it.lyricsStatus
+                })
+            }
+            val pending = SeparationStatus.lyrics.value[key]
+            if (l == null && !none && pending == null && Songs.isSeparated(app, key)) {
+                SeparationService.enqueueLyrics(app, key, _state.value.title)
+            }
+        }
+    }
+
+    /** 抓歌詞 again (from the 曲庫). */
+    fun remakeLyrics(key: String) {
+        val app = getApplication<Application>()
+        val title = _songs.value.firstOrNull { it.key == key }?.title ?: key
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                lyricsStore.clear(key)
+                Songs.noLyricsMark(app, key).delete()
+            }
+            if (key == songKey) _state.update { it.copy(lyrics = null, lyricsStatus = "排隊抓歌詞") }
+            SeparationService.enqueueLyrics(app, key, title)
+        }
+    }
+
     /** Loads a song from the library: 伴奏 + 人聲 if separated, else the original (separating meanwhile). */
     private fun play(key: String) {
         val app = getApplication<Application>()
@@ -246,8 +296,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
-                    key = keyShift, tempo = 1f, guide = guide, position = 0f)
+                    key = keyShift, tempo = 1f, guide = guide, position = 0f,
+                    lyrics = null, lyricsStatus = "")
         }
+        loadLyrics(key)
         NativeBridge.setTranspose(handle, keyShift.toFloat())
         NativeBridge.setTempo(handle, 1f)
         viewModelScope.launch {

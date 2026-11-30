@@ -38,6 +38,24 @@ if(NOT EXISTS ${ORT_DIR}/headers/onnxruntime_cxx_api.h)
 endif()
 set(ORT_LIB ${ORT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so)
 
+# ---------------------------------------------------------------- whisper.cpp (MIT)
+# Word-timed lyrics on the phone. CPU only (ggml, NEON + OpenMP), pinned tag (as StemDJ).
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(WHISPER_SDL2 OFF CACHE BOOL "" FORCE)
+set(WHISPER_CURL OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    whisper
+    GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git
+    GIT_TAG        v1.7.5
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(whisper)
+
 # Shared with StemDJ: copied in by scripts/sync_core.sh (do not edit here).
 set(CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../Core)
 
@@ -61,10 +79,13 @@ add_library(karaoke SHARED
     ${CORE_DIR}/Separator.cpp
     ${CORE_DIR}/OnnxBackend.cpp
     AudioPlayer.cpp
-    karaoke_jni.cpp)
+    karaoke_jni.cpp
+    whisper_jni.cpp)
 
 target_include_directories(karaoke PRIVATE ${CORE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(karaoke PRIVATE -Wall -Wextra -O2)
-target_link_libraries(karaoke demucs_onnx ${ORT_LIB} oboe::oboe log android)
+# whisper.cpp (ggml) uses OpenMP: link it statically, as StemDJ does.
+target_link_options(karaoke PRIVATE -fopenmp -static-openmp)
+target_link_libraries(karaoke demucs_onnx whisper ${ORT_LIB} oboe::oboe log android)
 # Android 15+ devices may use 16 KB pages.
 target_link_options(karaoke PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

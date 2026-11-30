@@ -8,7 +8,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,10 +42,9 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * The screen people look at: background picture + subtitles. For now the
+ * The screen people look at: background picture + KTV subtitles. For now the
  * background is two slow colour glows that swell with the music (real
- * generated video is #5) and the subtitle area shows the title (KTV lyrics
- * are #4). Also what goes to the TV later (#8).
+ * generated video is #5). Also what goes to the TV later (#8).
  */
 @Composable
 fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
@@ -61,28 +69,86 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
                 drawRect(Brush.radialGradient(listOf(Glow2.copy(alpha = 0.22f + 0.35f * level), Color.Transparent), c2, r * (0.45f + 0.15f * level)))
             },
     ) {
-        // Subtitle size follows the stage: readable on a phone and on a TV.
-        val fontSize = (maxHeight.value * 0.085f).coerceIn(18f, 72f)
-        val style = TextStyle(
-            color = TextMain, fontSize = fontSize.sp,
-            fontWeight = FontWeight.Bold,
-            shadow = Shadow(Color.Black, Offset(0f, 2f), blurRadius = 10f),
-        )
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = (maxWidth.value * 0.06f).dp, vertical = (maxHeight.value * 0.08f).dp),
-            verticalArrangement = Arrangement.spacedBy((fontSize * 0.4f).dp),
-        ) {
-            // KTV layout: line 1 from the left, line 2 from the right.
+        val w = maxWidth.value
+        val h = maxHeight.value
+        val l = s.lyrics
+        if (l == null || !l.hasSync) {
+            // No timed lyrics (yet): the title, and what the lyrics work is doing.
+            val style = ktvStyle((h * 0.085f).coerceIn(18f, 72f))
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (w * 0.06f).dp, vertical = (h * 0.08f).dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedText(if (s.status == KaraokeState.Status.Empty) "點一首歌開始" else s.title, style, TextAlign.Start)
+                val note = s.lyricsStatus.ifEmpty { if (l != null && !l.hasSync) "歌詞沒有時間軸" else "" }
+                if (note.isNotEmpty()) Text(note, color = TextDim, fontSize = (style.fontSize.value * 0.4f).sp, modifier = Modifier.fillMaxWidth())
+            }
+        } else {
+            KtvSubtitles(l, s.position, w, h)
+        }
+    }
+}
+
+/** The two KTV rows, the countdown dots and the 前奏／間奏 label. */
+@Composable
+private fun BoxWithConstraintsScope.KtvSubtitles(l: SongLyrics, positionSec: Float, w: Float, h: Float) {
+    run {
+        val f = KtvLayout.frame(l, (positionSec * 1000).toLong())
+        // Big as the stage allows, but the longer of the two lines must fit the width.
+        val em = maxOf(emWidth(f.top), emWidth(f.bottom), 8f)
+        val size = minOf(h * 0.1f, w * 0.86f / em).coerceIn(14f, 96f)
+        val style = ktvStyle(size)
+        if (f.label != null) {
             Text(
-                if (s.status == KaraokeState.Status.Empty) "點一首歌開始" else s.title,
-                style = style, maxLines = 1, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start,
-            )
-            Text(
-                if (s.playing) "♪ ♪ ♪" else "",
-                style = style.copy(color = Accent), maxLines = 1,
-                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End,
+                f.label, color = TextMain.copy(alpha = 0.85f), fontSize = (size * 0.55f).sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Center),
             )
         }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (w * 0.05f).dp, vertical = (h * 0.07f).dp),
+            verticalArrangement = Arrangement.spacedBy((size * 0.35f).dp),
+        ) {
+            KtvRow(f.top, style, TextAlign.Start, if (f.dots > 0 && f.dotsRow == 0) f.dots else 0)
+            KtvRow(f.bottom, style, TextAlign.End, if (f.dots > 0 && f.dotsRow == 1) f.dots else 0)
+        }
+    }
+}
+
+/** Approximate width of a line in ems (CJK ≈ 1, Latin ≈ 0.55), for sizing. */
+private fun emWidth(line: KtvLine?): Float =
+    line?.pieces?.sumOf { (c, _) -> if ((c.firstOrNull()?.code ?: 0) >= 0x2E80) 1.0 else 0.55 }?.toFloat() ?: 0f
+
+private fun ktvStyle(size: Float) = TextStyle(
+    color = TextMain, fontSize = size.sp, fontWeight = FontWeight.Bold,
+    shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 3f), blurRadius = 8f),
+)
+
+/** One subtitle row: countdown dots, then the line, the sung part filled with the KTV colour. */
+@Composable
+private fun KtvRow(line: KtvLine?, style: TextStyle, align: TextAlign, dots: Int) {
+    if (line == null) {
+        Text("", style = style)
+        return
+    }
+    val text = buildAnnotatedString {
+        if (dots > 0) withStyle(SpanStyle(color = Accent)) { append("●".repeat(dots) + " ") }
+        for ((c, done) in line.pieces) withStyle(SpanStyle(color = lerp(TextMain, Accent, done))) { append(c) }
+    }
+    OutlinedText(text, style, align)
+}
+
+@Composable
+private fun OutlinedText(text: String, style: TextStyle, align: TextAlign) = OutlinedText(AnnotatedString(text), style, align)
+
+/** Text with a dark outline under it, readable on any background (and on a TV). */
+@Composable
+private fun OutlinedText(text: AnnotatedString, style: TextStyle, align: TextAlign) {
+    val stroke = style.fontSize.value * 0.14f
+    Box(Modifier.fillMaxWidth()) {
+        Text(
+            AnnotatedString(text.text), maxLines = 1, softWrap = false, textAlign = align, modifier = Modifier.fillMaxWidth(),
+            style = style.copy(color = Color.Black, shadow = null, drawStyle = Stroke(width = stroke * 2.5f, join = StrokeJoin.Round)),
+        )
+        Text(text, style = style, maxLines = 1, softWrap = false, textAlign = align, modifier = Modifier.fillMaxWidth())
     }
 }

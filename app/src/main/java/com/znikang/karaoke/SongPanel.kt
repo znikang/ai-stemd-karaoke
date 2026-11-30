@@ -155,6 +155,9 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
                             if (!song.separated && sep[song.key] !is SepState.Running) {
                                 DropdownMenuItem(text = { Text("重新分離人聲") }, onClick = { vm.separate(song.key); menu = false })
                             }
+                            if (song.separated) {
+                                DropdownMenuItem(text = { Text("重新抓歌詞") }, onClick = { vm.remakeLyrics(song.key); menu = false })
+                            }
                             DropdownMenuItem(text = { Text("從曲庫刪除") }, onClick = { vm.deleteSong(song.key); menu = false })
                         }
                     }

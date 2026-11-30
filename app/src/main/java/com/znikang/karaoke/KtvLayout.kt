@@ -1,0 +1,75 @@
+package com.znikang.karaoke
+
+import kotlin.math.ceil
+
+/** One subtitle line on screen: lyric line [index], each character with how far it is sung (0..1). */
+data class KtvLine(val index: Int, val pieces: List<Pair<String, Float>>)
+
+/**
+ * What the two KTV subtitle rows show at one moment.
+ * Lines alternate between the rows: even lines on the top row (from the
+ * left), odd lines on the bottom row (from the right). While a line is sung
+ * the other row already shows the next one; when it is done its row moves on
+ * to the line after next.
+ */
+data class KtvFrame(
+    val top: KtvLine? = null,
+    val bottom: KtvLine? = null,
+    /** Countdown dots (0..4) in front of the line about to start, or 0. */
+    val dots: Int = 0,
+    /** Which row the dots belong to (0 top, 1 bottom). */
+    val dotsRow: Int = 0,
+    /** "前奏" / "間奏" with the seconds left, or null. */
+    val label: String? = null,
+)
+
+object KtvLayout {
+    /** A pause longer than this before the next line gets countdown dots. */
+    const val DOTS_GAP_MS = 4000L
+    /** A pause longer than this is an instrumental break: "前奏" / "間奏". */
+    const val BREAK_MS = 8000L
+
+    /** When line [i] is done being sung (track ms): its last word, else the same estimate as the sweep. */
+    fun lineEnd(l: SongLyrics, i: Int): Long {
+        val ws = l.wordsOf(i)
+        if (ws.isNotEmpty()) return ws.last().timeMs + ws.last().durMs
+        val start = l.timeOf(i)
+        val chars = l.synced[i].text.codePointCount(0, l.synced[i].text.length)
+        val next = if (i + 1 < l.synced.size) l.timeOf(i + 1) else start + chars * 400L
+        return start + minOf(next - start - 150, chars * 450L + 800).coerceAtLeast(300)
+    }
+
+    fun frame(l: SongLyrics, nowMs: Long): KtvFrame {
+        val n = l.synced.size
+        if (n == 0) return KtvFrame()
+        val cur = l.lineAt(nowMs)
+        if (cur == n - 1 && nowMs > lineEnd(l, cur) + 3000) return KtvFrame()  // the song is sung: clear
+        fun line(i: Int, sung: Boolean) =
+            if (i in 0 until n) KtvLine(i, if (sung) l.sungPieces(i, nowMs) else l.sungPieces(i, Long.MIN_VALUE / 4)) else null
+        fun rows(a: KtvLine?, b: KtvLine?): Pair<KtvLine?, KtvLine?> {
+            var top: KtvLine? = null
+            var bottom: KtvLine? = null
+            for (x in listOfNotNull(a, b)) if (x.index % 2 == 0) top = x else bottom = x
+            return top to bottom
+        }
+
+        // Waiting for line `up`: before the first line, or a long enough pause after `cur`.
+        val up = when {
+            cur < 0 -> 0
+            cur + 1 < n && nowMs > lineEnd(l, cur) + 300 && l.timeOf(cur + 1) - lineEnd(l, cur) > DOTS_GAP_MS -> cur + 1
+            else -> -1
+        }
+        if (up >= 0) {
+            val left = l.timeOf(up) - nowMs
+            val pause = if (up == 0) l.timeOf(0) else l.timeOf(up) - lineEnd(l, up - 1)
+            val (top, bottom) = rows(line(up, false), line(up + 1, false))
+            val dots = if (left in 1..DOTS_GAP_MS) ceil(left / 1000.0).toInt().coerceIn(1, 4) else if (left > DOTS_GAP_MS) 4 else 0
+            val label = if (pause > BREAK_MS && left > DOTS_GAP_MS) {
+                (if (up == 0) "前奏" else "間奏") + " ${ceil(left / 1000.0).toInt()} 秒"
+            } else null
+            return KtvFrame(top, bottom, dots, up % 2, label)
+        }
+        val (top, bottom) = rows(line(cur, true), line(cur + 1, false))
+        return KtvFrame(top, bottom)
+    }
+}

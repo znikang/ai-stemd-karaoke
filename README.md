@@ -15,7 +15,9 @@
 - [x] 耳機／藍牙遙控：播放暫停；下一首鍵 = 原唱／伴唱；上一首鍵 = 從頭
 - [x] NPU 加速（設定 → 測試 NPU；分離在獨立程序，NPU 出錯不影響播放，會自動改用 CPU）
 - [ ] Mac 分離
-- [ ] KTV 字幕（雙行、逐字變色、前奏倒數）
+- [x] KTV 字幕：上下兩行交替（上靠左、下靠右）、逐字變色、開唱前倒數點、前奏／間奏顯示；字大加黑框
+- [x] 歌詞：分好人聲後自動做（LRCLIB 依歌名／歌手找，Whisper 聽人聲逐字對時間，找不到就用聽寫的）；第一次會下載 Whisper 模型（約 550 MB）
+- [ ] 手動搜尋歌詞、手動校時
 - [ ] 背景影片、接電視
 
 ## 麥克風
@@ -33,7 +35,7 @@
 
 ## 共用的程式
 
-`Core/`（含 OnnxBackend、demucs_onnx）、`app/src/main/cpp/AudioPlayer.*` 和 `AudioDecoder.kt` 是從 StemDJ 複製來的，不要在這裡改：在 ai-stemdj 改好後執行
+`Core/`（含 OnnxBackend、demucs_onnx）、`app/src/main/cpp/AudioPlayer.*`、`whisper_jni.cpp`，和 `AudioDecoder.kt`、`Lyrics.kt`、`LyricsAligner.kt`、`PhoneLyrics.kt` 是從 StemDJ 複製來的，不要在這裡改：在 ai-stemdj 改好後執行
 
 ```
 scripts/sync_core.sh ../ai-stemdj

@@ -55,6 +55,17 @@ object SeparationStatus {
 
     fun lastUpdate(key: String): Long = updated[key] ?: 0L
 
+    /** Lyrics work per song: a status line while it runs, LYRICS_DONE when lyrics.json was written. */
+    private val _lyrics = MutableStateFlow<Map<String, String>>(emptyMap())
+    val lyrics: StateFlow<Map<String, String>> = _lyrics
+    const val LYRICS_DONE = "done"
+    fun setLyrics(key: String, msg: String) = _lyrics.update { it + (key to msg) }
+
+    fun sendLyrics(context: Context, key: String, msg: String) {
+        context.sendBroadcast(Intent(ACTION).setPackage(context.packageName).putExtra("key", key)
+            .putExtra("type", "lyrics").putExtra("message", msg))
+    }
+
     const val ACTION = "com.znikang.karaoke.SEPARATION_STATUS"
 
     /** Service side: publish [s] for [key] to the main process. */
@@ -74,6 +85,7 @@ object SeparationStatus {
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 val key = i.getStringExtra("key") ?: return
+                if (i.getStringExtra("type") == "lyrics") return setLyrics(key, i.getStringExtra("message") ?: "")
                 val s = when (i.getStringExtra("type")) {
                     "running" -> SepState.Running(i.getStringExtra("stage") ?: "", i.getFloatExtra("progress", 0f), i.getBooleanExtra("npu", false))
                     "done" -> SepState.Done(i.getFloatExtra("seconds", 0f), i.getBooleanExtra("npu", false))
@@ -94,8 +106,11 @@ object SeparationStatus {
  */
 class SeparationService : Service() {
 
-    /** [npuConfig] "" = CPU (passed in by the main process, which owns the settings). */
-    private data class Job(val key: String, val title: String, val npuConfig: String)
+    /**
+     * [npuConfig] "" = CPU (passed in by the main process, which owns the settings).
+     * [lyricsOnly]: the song is separated already, only make its lyrics.
+     */
+    private data class Job(val key: String, val title: String, val npuConfig: String, val lyricsOnly: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val queue = Channel<Job>(Channel.UNLIMITED)
@@ -152,8 +167,9 @@ class SeparationService : Service() {
         pending.incrementAndGet()
         cancelled.remove(key)
         queued.add(key)
-        SeparationStatus.send(this, key, SepState.Running("排隊中", 0f))
-        queue.trySend(Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: ""))
+        if (!intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)) SeparationStatus.send(this, key, SepState.Running("排隊中", 0f))
+        val lyricsOnly = intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)
+        queue.trySend(Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly))
         return START_NOT_STICKY
     }
 
@@ -178,6 +194,17 @@ class SeparationService : Service() {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$stage $pct%", p))
         }
 
+        if (job.lyricsOnly) {
+            try {
+                makeLyrics(job)
+            } finally {
+                current = null
+                if (wakeLock.isHeld) wakeLock.release()
+                finishOne()
+            }
+            return
+        }
+        var separated = false
         try {
             report(if (job.npuConfig.isEmpty()) "載入模型" else "載入模型（NPU）", 0f)
             val model = Songs.ensureModel(this)
@@ -195,14 +222,54 @@ class SeparationService : Service() {
                 "cancelled" -> SepState.Failed("已取消")
                 else -> SepState.Failed(err)
             })
+            separated = err == null
         } catch (e: InterruptedException) {
             SeparationStatus.send(this, job.key, SepState.Failed("已取消"))
         } catch (e: Exception) {
             SeparationStatus.send(this, job.key, SepState.Failed(e.message ?: e.javaClass.simpleName))
+        }
+        try {
+            // 伴唱 is usable already; now the lyrics, timed to these vocals.
+            if (separated && !cancelRequested.get()) makeLyrics(job)
         } finally {
             current = null
             if (wakeLock.isHeld) wakeLock.release()
             finishOne()
+        }
+    }
+
+    /**
+     * lyrics.json for the song, as StemDJ makes it on the phone: LRCLIB by the
+     * song's tags, Whisper on the vocals, the lyrics aligned word by word.
+     * Lyrics that already have word timing are kept.
+     */
+    private fun makeLyrics(job: Job) {
+        val store = LyricsStore(this)
+        val have = store.load(job.key)
+        if (have?.hasWords == true) {
+            SeparationStatus.sendLyrics(this, job.key, SeparationStatus.LYRICS_DONE)
+            return
+        }
+        val phone = PhoneLyrics(this)
+        try {
+            val vocals = Songs.vocals(this, job.key).takeIf { it.length() > 44 } ?: Songs.original(this, job.key)
+            val tags = store.loadTags(job.key) ?: SongTags(job.title, "", "", 0.0)
+            val l = phone.make(vocals, have, tags) { msg ->
+                SeparationStatus.sendLyrics(this, job.key, msg)
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$msg", 1f))
+            }
+            if (l != null) {
+                store.save(job.key, l)
+                SeparationStatus.sendLyrics(this, job.key, SeparationStatus.LYRICS_DONE)
+            } else {
+                // Nothing found or heard (an instrumental): remember it, don't redo it every time.
+                if (have == null) Songs.noLyricsMark(this, job.key).writeText("")
+                SeparationStatus.sendLyrics(this, job.key, if (have != null) SeparationStatus.LYRICS_DONE else NO_LYRICS)
+            }
+        } catch (e: Exception) {
+            SeparationStatus.sendLyrics(this, job.key, "歌詞失敗：${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            phone.release()
         }
     }
 
@@ -277,6 +344,18 @@ class SeparationService : Service() {
         private const val EXTRA_KEY = "key"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_NPU = "npu"
+        private const val EXTRA_LYRICS_ONLY = "lyricsOnly"
+        const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
+
+        /** Main process: make the lyrics of a song that is separated already (or re-time them). */
+        fun enqueueLyrics(context: Context, key: String, title: String) {
+            SeparationStatus.setLyrics(key, "排隊抓歌詞")
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
+                    .putExtra(EXTRA_LYRICS_ONLY, true),
+            )
+        }
 
         /** Main process: queue [key]; it is separated with the current NPU/CPU setting. */
         fun enqueue(context: Context, key: String, title: String) {

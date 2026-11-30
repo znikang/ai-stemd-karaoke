@@ -50,6 +50,12 @@ object NativeBridge {
     external fun separate(handle: Long, inWav: String, outDir: String, listener: ProgressListener?): String?
     external fun cancelSeparation(handle: Long)
 
+    // --- whisper.cpp: word-timed lyrics (whisper_jni.cpp, from StemDJ) ---
+    external fun whisperInit(modelPath: String): Long
+    external fun whisperFree(ctx: Long)
+    /** JSON [{"text", "words": [{"w", "s", "e"}]}] or null. Slow: background thread. */
+    external fun whisperTranscribeWav(ctx: Long, wavPath: String, language: String?, threads: Int): String?
+
     // --- NPU test: only in the :npuprobe process (a DSP failure aborts the process) ---
     /** First line "RESULT npu=… load=… infer=…" or "RESULT error=…". */
     external fun probeNpu(handle: Long, manifestPath: String, config: String): String
