@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** 排隊 / 曲庫 tabs. [controls] (portrait only) is shown as a first tab. */
+/** 歌單 (to sing) / 曲庫 / 分離 (separation queue) tabs. [controls] (portrait only) is a first tab. */
 @Composable
 fun SongPanel(
     vm: KaraokeViewModel,
@@ -48,7 +48,14 @@ fun SongPanel(
     controls: (@Composable () -> Unit)? = null,
 ) {
     val queue by vm.queue.collectAsStateWithLifecycle()
-    val tabs = listOfNotNull(if (controls != null) "控制" else null, "排隊（${queue.size}）", "曲庫")
+    val sep by SeparationStatus.states.collectAsStateWithLifecycle()
+    val separating = sep.values.count { it is SepState.Running }
+    val tabs = listOfNotNull(
+        if (controls != null) "控制" else null,
+        "歌單（${queue.size}）",
+        "曲庫",
+        if (separating > 0) "分離（$separating）" else "分離",
+    )
     var tab by rememberSaveable { mutableIntStateOf(0) }
     if (tab >= tabs.size) tab = 0
     Column(modifier) {
@@ -59,8 +66,9 @@ fun SongPanel(
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
             when {
                 name == "控制" -> controls?.invoke()
-                name.startsWith("排隊") -> QueueList(vm)
-                else -> Library(vm, onAddFiles)
+                name.startsWith("歌單") -> QueueList(vm)
+                name == "曲庫" -> Library(vm, onAddFiles)
+                else -> SeparationList(vm)
             }
         }
     }
@@ -75,7 +83,7 @@ private fun QueueList(vm: KaraokeViewModel) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(
-                if (queue.isEmpty()) "還沒有人點歌" else "接下來 ${queue.size} 首",
+                if (queue.isEmpty()) "還沒有人點歌：到「曲庫」按「點歌」" else "接下來唱 ${queue.size} 首",
                 color = TextDim, fontSize = 13.sp, modifier = Modifier.weight(1f),
             )
             Button(onClick = vm::next, enabled = queue.isNotEmpty()) { Text("下一首") }
@@ -122,7 +130,7 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
         }
         adding?.let { Text(it, color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp, 6.dp)) }
         if (songs.isEmpty() && adding == null) {
-            Text("曲庫是空的。按「加入歌曲」選音樂檔（可以一次選好幾首），加進來就會開始分離人聲。",
+            Text("曲庫是空的。按「加入歌曲」選音樂檔（可以一次選好幾首），加進來就會排隊分離人聲；要唱的歌按「點歌」加到歌單。",
                 color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -153,6 +161,40 @@ private fun Library(vm: KaraokeViewModel, onAddFiles: () -> Unit) {
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 分離: the song being separated first, then the ones waiting, in order. */
+@Composable
+private fun SeparationList(vm: KaraokeViewModel) {
+    val sep by SeparationStatus.states.collectAsStateWithLifecycle()
+    val songs by vm.songs.collectAsStateWithLifecycle()
+    val byKey = songs.associateBy { it.key }
+    val running = sep.entries.filter { it.value is SepState.Running }
+        .sortedBy { if ((it.value as SepState.Running).stage == "排隊中") 1 else 0 }  // stable: keeps queue order
+    if (running.isEmpty()) {
+        Text("沒有歌在分離。加入曲庫的歌會自動排隊分離人聲。", color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        itemsIndexed(running, key = { _, e -> e.key }) { i, e ->
+            val st = e.value as SepState.Running
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text("${i + 1}", color = TextDim, fontSize = 14.sp, modifier = Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(byKey[e.key]?.title ?: e.key, color = TextMain, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%",
+                        color = TextDim, fontSize = 12.sp,
+                    )
+                }
+                TextButton(onClick = { vm.stopSeparation(e.key) }) { Text("停止") }
+            }
+            HorizontalDivider(color = Panel)
+        }
     }
 }
 

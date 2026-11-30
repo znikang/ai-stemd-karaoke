@@ -231,7 +231,7 @@ private fun StatusLine(s: KaraokeState, vm: KaraokeViewModel) {
                     Text("${sep.stage} ${(sep.progress * 100).toInt()}%（先放原曲）", color = TextDim, fontSize = 13.sp)
                     LinearProgressIndicator(progress = { sep.progress }, modifier = Modifier.width(200.dp).padding(top = 4.dp))
                 }
-                TextButton(onClick = vm::stopSeparation) { Text("停止") }
+                TextButton(onClick = { vm.stopSeparation() }) { Text("停止") }
             }
             is SepState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -321,10 +321,11 @@ private fun GuideSlider(s: KaraokeState, vm: KaraokeViewModel) {
 @Composable
 private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
     val ready = s.status == KaraokeState.Status.Ready
+    val queue by vm.queue.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         FilledTonalButton(onClick = { vm.skip(-10f) }, enabled = ready) { Text("−10 秒") }
         Button(
-            onClick = vm::togglePlay, enabled = ready,
+            onClick = vm::togglePlay, enabled = ready || queue.isNotEmpty(),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent),
             modifier = Modifier.height(52.dp).width(120.dp),

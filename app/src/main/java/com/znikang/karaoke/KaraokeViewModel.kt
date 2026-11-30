@@ -127,10 +127,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 加入歌曲: decode each file into the library (kept), start separating it
-     * in the background, and (with [toQueue]) 點歌 it.
+     * 加入歌曲: decode each file into the 曲庫 (kept) and put it in the 分離
+     * queue. Singing is separate: 點歌 puts a song on the 歌單.
      */
-    fun addFiles(uris: List<Uri>, toQueue: Boolean = true) {
+    fun addFiles(uris: List<Uri>, toQueue: Boolean = false) {
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
         viewModelScope.launch {
@@ -167,7 +167,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 點歌: plays at once if nothing is playing, else goes to the end of the queue. */
+    /** 點歌: plays at once if nothing is playing, else goes to the end of the 歌單. */
     fun request(key: String) {
         val st = _state.value
         val ended = !st.playing && st.duration > 0 && st.position >= st.duration - 0.5f
@@ -304,9 +304,16 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() {
-        if (_state.value.status != KaraokeState.Status.Ready) return
-        NativeBridge.setPlaying(handle, !_state.value.playing)
+        val st = _state.value
+        val ended = !st.playing && st.duration > 0 && st.position >= st.duration - 0.5f
+        // Nothing loaded yet (e.g. after a restart) or the song is over: start the 歌單.
+        if ((st.status != KaraokeState.Status.Ready || ended) && _queue.value.isNotEmpty()) return next()
+        if (st.status != KaraokeState.Status.Ready) return
+        NativeBridge.setPlaying(handle, !st.playing)
     }
+
+    /** Stops separating [key] (running or waiting). */
+    fun stopSeparation(key: String) = SeparationService.cancel(getApplication(), key)
 
     fun seekTo(seconds: Float) {
         NativeBridge.seek(handle, seconds.toDouble().coerceAtLeast(0.0))
