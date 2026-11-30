@@ -30,6 +30,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
+import com.airbnb.lottie.LottieCompositionFactory
+import com.airbnb.lottie.LottieDrawable
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -303,10 +307,9 @@ private fun DrawScope.drawStars(t: Float, p: Pulse) {
 /** A Noto Emoji animal (Google, Apache 2.0, third_party/noto-emoji): image facing left, cropped to the animal. */
 private class Sprite(val id: Int, val height: Float)
 
-/** Small, cute ones only, each with its size next to a cat (1.0). Cats come up twice as often. */
+/** Small, cute ones only, each with its size next to a cat (1.0). (The orange cat walks: res/raw/cat_walk.json.) */
 private val SPRITES = listOf(
-    Sprite(R.drawable.animal_cat, 1.0f), Sprite(R.drawable.animal_black_cat, 1.0f),
-    Sprite(R.drawable.animal_cat, 1.0f), Sprite(R.drawable.animal_black_cat, 1.0f),
+    Sprite(R.drawable.animal_black_cat, 1.0f),
     Sprite(R.drawable.animal_dog, 0.95f), Sprite(R.drawable.animal_poodle, 1.0f),
     Sprite(R.drawable.animal_rabbit, 0.85f), Sprite(R.drawable.animal_duck, 0.8f),
     Sprite(R.drawable.animal_chick, 0.55f), Sprite(R.drawable.animal_penguin, 0.9f),
@@ -314,11 +317,42 @@ private val SPRITES = listOf(
     Sprite(R.drawable.animal_pig, 0.85f), Sprite(R.drawable.animal_sheep, 0.9f),
 )
 
-class AnimalImages(val images: List<ImageBitmap>, val heights: List<Float>)
+class AnimalImages(val images: List<ImageBitmap>, val heights: List<Float>, val walker: LottieDrawable? = null)
 
 @Composable
-fun rememberAnimalImages(): AnimalImages =
-    AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height })
+fun rememberAnimalImages(): AnimalImages {
+    val context = LocalContext.current
+    val walker = remember {
+        runCatching { LottieCompositionFactory.fromRawResSync(context, R.raw.cat_walk).value }.getOrNull()
+            ?.let { LottieDrawable().apply { composition = it } }
+    }
+    return AnimalImages(SPRITES.map { ImageBitmap.imageResource(it.id) }, SPRITES.map { it.height }, walker)
+}
+
+/**
+ * res/raw/cat_walk.json (tools/lottie/cat_walk.py): 200×160, facing right,
+ * 48 frames = 2 strides = 4 steps. The cat from ear tips to paws, its middle and where the paws stand.
+ */
+private const val WALKER_H = 119f
+private const val WALKER_CX = 104f
+private const val WALKER_FOOT = 149f
+
+/** The Lottie cat at [progress] of its loop, paws at ([cx], [footY]), [height] tall, facing [dir] (1 = right). */
+private fun DrawScope.drawWalker(d: LottieDrawable, progress: Float, cx: Float, footY: Float, height: Float, dir: Float) {
+    val comp = d.composition ?: return
+    val s = height / WALKER_H
+    d.progress = progress
+    d.setBounds(0, 0, comp.bounds.width(), comp.bounds.height())
+    drawIntoCanvas { c ->
+        val nc = c.nativeCanvas
+        nc.save()
+        nc.translate(cx, footY)
+        nc.scale(s * dir, s)
+        nc.translate(-WALKER_CX, -WALKER_FOOT)
+        d.draw(nc)
+        nc.restore()
+    }
+}
 
 /** A bright day: sky, sun, drifting clouds, green hills, the meadow the subtitles sit on. */
 
@@ -366,6 +400,23 @@ private fun DrawScope.drawAnimals(t: Float, p: Pulse, set: AnimalImages) {
     val first = floor((clock - (if (onBeat) 260.0 else 60.0)) / interval).toInt()
     val last = floor(clock / interval).toInt()
     for (k in first..last) {
+        val walker = set.walker
+        if (walker != null && rnd(k, 9) < 0.35f) {
+            // The walking cat: a step on every beat (2 beats a stride), else 1 stride a second.
+            val hgt = unit * (0.95f + 0.15f * rnd(k, 2))
+            val wid = hgt * 1.4f
+            val dir = if (rnd(k, 3) < 0.5f) 1f else -1f
+            val age = clock - k * interval
+            if (age < 0) continue
+            val strides = if (onBeat) age / 2.0 else age
+            val travelled = (strides * wid * 0.38).toFloat() - wid
+            if (travelled > w + wid) continue
+            val cx = if (dir > 0) travelled else w - travelled
+            val footY = ground + (rnd(k, 4) - 0.5f) * h * 0.035f
+            val loop = (strides / 2.0 + rnd(k, 8)).let { (it - floor(it)).toFloat() }
+            drawWalker(walker, loop, cx, footY, hgt, dir)
+            continue
+        }
         val i = (rnd(k, 5) * set.images.size).toInt().coerceIn(0, set.images.size - 1)
         val img = set.images[i]
         val hgt = unit * set.heights[i] * (0.9f + 0.2f * rnd(k, 2))

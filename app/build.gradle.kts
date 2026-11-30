@@ -127,6 +127,8 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    // Walking animals on the stage (res/raw/*.json, made by tools/lottie).
+    implementation("com.airbnb.android:lottie:6.4.0")
     ortNative("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion@aar")
     ortNative("com.qualcomm.qti:onnxruntime-android-qnn:$qnnPluginVersion@aar")
     ortNative("com.qualcomm.qti:qnn-runtime:$qnnVersion@aar")
