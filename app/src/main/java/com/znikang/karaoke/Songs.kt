@@ -1,14 +1,19 @@
 package com.znikang.karaoke
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+
+/** A song in the library (曲庫). */
+data class Song(val key: String, val title: String, val added: Long, val separated: Boolean)
 
 /**
  * Where things live on disk:
  *   files/songs/<key>/original.wav      the decoded song
  *   files/songs/<key>/instrumental.wav  伴奏 (drums + bass + other)
  *   files/songs/<key>/vocals.wav        人聲
+ *   files/songs/<key>/meta.json         title, when it was added
  *   files/models/htdemucs*              the model, copied out of the APK once
  */
 object Songs {
@@ -17,6 +22,31 @@ object Songs {
     fun original(c: Context, key: String) = File(dir(c, key), "original.wav")
     fun instrumental(c: Context, key: String) = File(dir(c, key), "instrumental.wav")
     fun vocals(c: Context, key: String) = File(dir(c, key), "vocals.wav")
+
+    fun saveMeta(c: Context, key: String, title: String) {
+        val f = File(dir(c, key), "meta.json")
+        val added = runCatching { JSONObject(f.readText()).optLong("added") }.getOrNull()?.takeIf { it > 0 }
+            ?: System.currentTimeMillis()
+        f.writeText(JSONObject().put("title", title).put("added", added).toString())
+    }
+
+    /** Every song with a decoded original, newest first. */
+    fun list(c: Context): List<Song> =
+        (root(c).listFiles()?.filter { it.isDirectory && File(it, "original.wav").length() > 1024 } ?: emptyList())
+            .map { d ->
+                val meta = runCatching { JSONObject(File(d, "meta.json").readText()) }.getOrNull()
+                Song(
+                    key = d.name,
+                    title = meta?.optString("title")?.takeIf { it.isNotBlank() } ?: d.name.substringBeforeLast('_'),
+                    added = meta?.optLong("added")?.takeIf { it > 0 } ?: d.lastModified(),
+                    separated = isSeparated(c, d.name),
+                )
+            }
+            .sortedByDescending { it.added }
+
+    fun delete(c: Context, key: String) {
+        File(root(c), key).deleteRecursively()
+    }
 
     fun isSeparated(c: Context, key: String) =
         instrumental(c, key).length() > 44 && vocals(c, key).length() > 44

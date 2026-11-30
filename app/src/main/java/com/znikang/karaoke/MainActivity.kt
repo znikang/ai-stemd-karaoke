@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,8 +91,9 @@ private val Colors = darkColorScheme(
 @Composable
 fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.import(uri)
+    // 加入歌曲 (several at once): into the library and the queue.
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.addFiles(uris)
     }
     val onPick = { pick.launch(arrayOf("audio/*")) }
 
@@ -104,6 +108,8 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
 
     var settings by remember { mutableStateOf(false) }
     val onSettings = { settings = true }
+    var songList by remember { mutableStateOf(false) }  // 歌單 sheet on the wide stage
+    val onSongList = { songList = true }
 
     KeepScreenOn(s.playing)
     MaterialTheme(colorScheme = Colors) {
@@ -113,10 +119,11 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
             val wide = maxWidth > maxHeight || maxWidth >= 600.dp
             Immersive(wide)
-            if (wide) WideLayout(s, vm, onPick, onSettings) else PortraitLayout(s, vm, onPick, onSettings)
+            if (wide) WideLayout(s, vm, onSongList, onSettings) else PortraitLayout(s, vm, onPick, onSettings)
         }
         // Kept out of the floating controls, which hide themselves while singing.
         if (settings) SettingsSheet(vm) { settings = false }
+        if (songList) SongListSheet(vm, onPick) { songList = false }
     }
 }
 
@@ -134,20 +141,23 @@ private fun PortraitLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> 
             StatusLine(s, vm)
             Spacer(Modifier.height(12.dp))
             Transport(s, vm)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
             TransportButtons(s, vm)
-            Spacer(Modifier.height(16.dp))
-            SongButtons(s, vm, onPick, onSettings)
-            Spacer(Modifier.height(12.dp))
-            KeyTempo(s, vm)
-            GuideSlider(s, vm)
+        }
+        Spacer(Modifier.height(8.dp))
+        SongPanel(vm, onPick, Modifier.weight(1f)) {
+            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SongButtons(s, vm, "加入歌曲", onPick, onSettings)
+                KeyTempo(s, vm)
+                GuideSlider(s, vm)
+            }
         }
     }
 }
 
 /** 橫式／折疊機打開: full-screen stage, controls float on top (tap to show / hide). */
 @Composable
-private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
+private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onSongList: () -> Unit, onSettings: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
     // Hide the controls a few seconds after the last tap while singing.
     LaunchedEffect(controls, s.playing) {
@@ -186,7 +196,7 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TransportButtons(s, vm)
                     Spacer(Modifier.weight(1f))
-                    SongButtons(s, vm, onPick, onSettings)
+                    SongButtons(s, vm, "歌單", onSongList, onSettings)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KeyTempo(s, vm)
@@ -195,6 +205,15 @@ private fun WideLayout(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit
                 }
             }
         }
+    }
+}
+
+/** 歌單 on the wide stage: the same 排隊 / 曲庫 as in portrait. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongListSheet(vm: KaraokeViewModel, onAddFiles: () -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg) {
+        SongPanel(vm, onAddFiles, Modifier.fillMaxWidth().fillMaxHeight(0.85f))
     }
 }
 
@@ -314,9 +333,9 @@ private fun TransportButtons(s: KaraokeState, vm: KaraokeViewModel) {
     }
 }
 
-/** 原唱／伴唱 and 點歌. */
+/** 原唱／伴唱, 加入歌曲 (portrait) or 歌單 (wide stage), 設定. */
 @Composable
-private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Unit, onSettings: () -> Unit) {
+private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, songLabel: String, onSongs: () -> Unit, onSettings: () -> Unit) {
     val ready = s.status == KaraokeState.Status.Ready
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         // 原唱／伴唱 needs the vocals stem (after separation).
@@ -329,7 +348,7 @@ private fun SongButtons(s: KaraokeState, vm: KaraokeViewModel, onPick: () -> Uni
                 },
             )
         }
-        Button(onClick = onPick, enabled = s.status != KaraokeState.Status.Loading) { Text("點歌") }
+        Button(onClick = onSongs) { Text(songLabel) }
         TextButton(onClick = onSettings) { Text("設定") }
     }
 }

@@ -64,12 +64,26 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         isActive = true
     }
 
+    /** 曲庫 and 排隊 (song keys, next first). */
+    private val _songs = MutableStateFlow<List<Song>>(emptyList())
+    val songs: StateFlow<List<Song>> = _songs
+    private val _queue = MutableStateFlow<List<String>>(emptyList())
+    val queue: StateFlow<List<String>> = _queue
+    /** "讀取 2/5：title" while songs are being added, else null. */
+    private val _adding = MutableStateFlow<String?>(null)
+    val adding: StateFlow<String?> = _adding
+    val currentKey: String? get() = songKey
+
     val npuTest = NpuTester(app, viewModelScope)
     private val _npu = MutableStateFlow(NpuSettings())
     val npu: StateFlow<NpuSettings> = _npu
 
     init {
         refreshNpu()
+        refreshSongs()
+        _queue.value = prefs.getString("queue", "")!!.split("\n").filter { it.isNotEmpty() && Songs.original(app, it).length() > 1024 }
+        // Songs waiting in the queue get separated (again) after a restart.
+        for (k in _queue.value) if (!Songs.isSeparated(app, k)) SeparationService.enqueue(app, k, k.substringBeforeLast('_'))
         viewModelScope.launch {
             var wasRunning = false
             npuTest.state.collect { if (wasRunning && !it.running) refreshNpu(); wasRunning = it.running }
@@ -85,7 +99,12 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(position = v[0], duration = v[1], playing = v[2] > 0.5f, level = v[3].coerceIn(0f, 1f))
                     }
-                    if (wasPlaying != _state.value.playing) publishSession()
+                    if (wasPlaying != _state.value.playing) {
+                        publishSession()
+                        // The engine stops by itself at the end: next song in the queue.
+                        val st = _state.value
+                        if (!st.playing && st.status == KaraokeState.Status.Ready && st.duration > 0 && st.position >= st.duration - 0.5f) next()
+                    }
                 }
                 if (++tick % 20 == 0) NativeBridge.collectGarbage(handle)
                 delay(if (_state.value.playing) 33L else 200L)
@@ -93,7 +112,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Separation of the current song: progress, and switch to 伴奏 + 人聲 when it is done.
         viewModelScope.launch {
+            var doneKeys = emptySet<String>()
             SeparationStatus.states.collect { all ->
+                val done = all.filterValues { it is SepState.Done }.keys
+                if (done != doneKeys) { doneKeys = done; refreshSongs() }
                 val key = songKey ?: return@collect
                 val sep = all[key]
                 val was = _state.value.separation
@@ -103,20 +125,123 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 點歌: decode the file (kept per song), play the original, separate in the background. */
-    fun import(uri: Uri) {
+    /**
+     * 加入歌曲: decode each file into the library (kept), start separating it
+     * in the background, and (with [toQueue]) 點歌 it.
+     */
+    fun addFiles(uris: List<Uri>, toQueue: Boolean = true) {
+        if (uris.isEmpty()) return
         val app = getApplication<Application>()
-        val (name, size) = nameAndSize(uri)
-        val title = name.substringBeforeLast('.')
-        val key = songKey(name, size)
+        viewModelScope.launch {
+            for ((i, uri) in uris.withIndex()) {
+                val (name, size) = nameAndSize(uri)
+                val title = name.substringBeforeLast('.')
+                val key = songKey(name, size)
+                _adding.value = "讀取 ${i + 1}/${uris.size}：$title"
+                val err = withContext(Dispatchers.IO) {
+                    try {
+                        val wav = Songs.original(app, key)
+                        if (wav.length() < 1024) {
+                            val tmp = File(wav.parentFile, "original.wav.part")
+                            AudioDecoder.decodeToWav(app, uri, tmp)
+                            if (!tmp.renameTo(wav)) error("無法寫入")
+                        }
+                        Songs.saveMeta(app, key, title)
+                        null
+                    } catch (e: Exception) {
+                        e.message ?: e.toString()
+                    }
+                }
+                if (err != null) {
+                    _state.update { it.copy(message = "讀不了 $title：$err") }
+                    continue
+                }
+                refreshSongs()
+                if (!Songs.isSeparated(app, key) && SeparationStatus.states.value[key] !is SepState.Running) {
+                    SeparationService.enqueue(app, key, title)
+                }
+                if (toQueue) request(key)
+            }
+            _adding.value = null
+        }
+    }
+
+    /** 點歌: plays at once if nothing is playing, else goes to the end of the queue. */
+    fun request(key: String) {
+        val st = _state.value
+        val idle = st.status == KaraokeState.Status.Empty || st.status == KaraokeState.Status.Error ||
+            (!st.playing && st.duration > 0 && st.position >= st.duration - 0.5f)
+        if (idle && _queue.value.isEmpty()) play(key) else setQueue(_queue.value + key)
+    }
+
+    /** 插播: to the top of the queue. */
+    fun insertNext(key: String) = setQueue(listOf(key) + (_queue.value - key))
+
+    fun moveUp(index: Int) {
+        val q = _queue.value.toMutableList()
+        if (index <= 0 || index >= q.size) return
+        q.add(index - 1, q.removeAt(index))
+        setQueue(q)
+    }
+
+    fun removeFromQueue(index: Int) = setQueue(_queue.value.filterIndexed { i, _ -> i != index })
+
+    /** 重新分離 a song that was stopped or failed. */
+    fun separate(key: String) {
+        val title = _songs.value.firstOrNull { it.key == key }?.title ?: key
+        SeparationService.enqueue(getApplication(), key, title)
+    }
+
+    /** 下一首 (切歌), or when a song ends. */
+    fun next() {
+        val q = _queue.value
+        if (q.isEmpty()) {
+            NativeBridge.setPlaying(handle, false)
+            return
+        }
+        setQueue(q.drop(1))
+        play(q.first())
+    }
+
+    /** 刪除 from the library (and the queue); a song still separating is stopped. */
+    fun deleteSong(key: String) {
+        val app = getApplication<Application>()
+        if (SeparationStatus.states.value[key] is SepState.Running) SeparationService.cancel(app, key)
+        setQueue(_queue.value.filter { it != key })
+        if (key == songKey) {
+            NativeBridge.setPlaying(handle, false)
+            songKey = null
+            _state.value = KaraokeState()
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { Songs.delete(app, key) }
+            refreshSongs()
+        }
+    }
+
+    private fun setQueue(q: List<String>) {
+        _queue.value = q
+        prefs.edit().putString("queue", q.joinToString("\n")).apply()
+    }
+
+    private fun refreshSongs() {
+        val app = getApplication<Application>()
+        viewModelScope.launch { _songs.value = withContext(Dispatchers.IO) { Songs.list(app) } }
+    }
+
+    /** Loads a song from the library: 伴奏 + 人聲 if separated, else the original (separating meanwhile). */
+    private fun play(key: String) {
+        val app = getApplication<Application>()
+        val title = _songs.value.firstOrNull { it.key == key }?.title ?: key.substringBeforeLast('_')
         songKey = key
-        val songKeyShift = prefs.getInt("key_$key", 0)  // the key this song was sung in last time
+        val keyShift = prefs.getInt("key_$key", 0)    // the key this song was sung in last time
+        val guide = prefs.getFloat("guide_$key", 0f)
         _state.update {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
-                    key = songKeyShift, tempo = 1f)
+                    key = keyShift, tempo = 1f, guide = guide, position = 0f)
         }
-        NativeBridge.setTranspose(handle, songKeyShift.toFloat())
+        NativeBridge.setTranspose(handle, keyShift.toFloat())
         NativeBridge.setTempo(handle, 1f)
         viewModelScope.launch {
             if (Songs.isSeparated(app, key)) {
@@ -124,19 +249,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val err = withContext(Dispatchers.IO) {
-                try {
-                    val wav = Songs.original(app, key)
-                    if (wav.length() < 1024) {
-                        val tmp = File(wav.parentFile, "original.wav.part")
-                        AudioDecoder.decodeToWav(app, uri, tmp) { p -> _state.update { it.copy(progress = p) } }
-                        if (!tmp.renameTo(wav)) error("無法寫入")
-                    }
-                    NativeBridge.setPlaying(handle, false)
-                    NativeBridge.loadStems(handle, arrayOf(wav.absolutePath))
-                } catch (e: Exception) {
-                    e.message ?: e.toString()
-                }
+                NativeBridge.setPlaying(handle, false)
+                NativeBridge.loadStems(handle, arrayOf(Songs.original(app, key).absolutePath))
             }
+            if (songKey != key) return@launch
             if (err != null) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了這首：$err") }
                 return@launch
@@ -203,6 +319,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** 導唱音量 (0..1): how much of the original singer stays in 伴唱. */
     fun setGuide(level: Float) {
         _state.update { it.copy(guide = level) }
+        songKey?.let { prefs.edit().putFloat("guide_$it", level).apply() }
         if (!_state.value.vocalsOn) setVocalGain(level, fadeMs = 0)
     }
 
