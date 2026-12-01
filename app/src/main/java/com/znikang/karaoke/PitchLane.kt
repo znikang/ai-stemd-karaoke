@@ -1,6 +1,13 @@
 package com.znikang.karaoke
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -130,5 +137,39 @@ fun ScoreResultCard(result: ScoreResult?, sizeDp: Float, modifier: Modifier = Mo
             }
             Text(if (r.best) "$word　新紀錄！" else word, color = TextMain, fontSize = (sizeDp * 0.24f).sp, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/**
+ * The phrase just sung, popped in the corner as it ends: its score and a word,
+ * springing in and fading after a moment.
+ */
+@Composable
+fun PhrasePop(phrase: PhraseScore?, sizeDp: Float, modifier: Modifier = Modifier) {
+    val p = phrase ?: return
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(p.seq) {
+        anim.snapTo(0f)
+        anim.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 500f))
+        delay(1_300)
+        anim.animateTo(0f, tween(400))
+    }
+    val v = anim.value
+    if (v <= 0.01f) return
+    val (word, color) = when {
+        p.score >= 90 -> "完美" to Color(0xFFFFD54F)
+        p.score >= 75 -> "很棒" to Color(0xFF81C784)
+        p.score >= 55 -> "不錯" to Color(0xFF64B5F6)
+        else -> "加油" to Color(0xFFFF8A80)
+    }
+    Column(
+        modifier.graphicsLayer {
+            scaleX = 0.6f + 0.4f * v; scaleY = 0.6f + 0.4f * v
+            alpha = v.coerceIn(0f, 1f)
+            transformOrigin = TransformOrigin(0f, 0f)
+        }.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(word, color = color, fontSize = (sizeDp * 0.38f).sp, fontWeight = FontWeight.Bold)
+        Text("${p.score}", color = TextMain, fontSize = sizeDp.sp, fontWeight = FontWeight.Bold)
     }
 }

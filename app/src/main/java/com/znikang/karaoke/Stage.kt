@@ -77,6 +77,11 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
                 Modifier.align(Alignment.TopCenter).padding(horizontal = (w * 0.03f).dp, vertical = (h * 0.04f).dp)
                     .fillMaxWidth().height(laneH.dp),
             )
+            // Each phrase's score pops top-left, just under the lane, as it is sung.
+            PhrasePop(
+                s.score?.phrase, (h * 0.09f).coerceIn(20f, 72f),
+                Modifier.align(Alignment.TopStart).padding(start = (w * 0.03f).dp, top = (h * 0.04f + laneH + 6f).dp),
+            )
         }
         ScoreResultCard(s.scoreResult, (h * 0.16f).coerceIn(28f, 140f), Modifier.align(Alignment.Center))
     }

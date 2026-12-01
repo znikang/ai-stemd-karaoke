@@ -6,8 +6,11 @@ import kotlin.math.roundToInt
 /** One point of the singer's pitch on the lane: song time (s), MIDI (moved to the octave of the tune), 0..1 on pitch. */
 data class TrailPoint(val t: Float, val midi: Float, val hit: Float)
 
-/** What the stage shows while scoring: the score so far, the singer's recent pitch, and whether it counts now. */
-data class ScoreView(val score: Int, val trail: List<TrailPoint>, val active: Boolean)
+/** The score of one sung phrase, shown as it ends; [seq] counts phrases scored (a new one pops). */
+data class PhraseScore(val score: Int, val seq: Int)
+
+/** What the stage shows while scoring: the score so far, the singer's recent pitch, whether it counts now, the last phrase's score. */
+data class ScoreView(val score: Int, val trail: List<TrailPoint>, val active: Boolean, val phrase: PhraseScore? = null)
 
 /** The score at the end of a song. */
 data class ScoreResult(val title: String, val score: Int, val best: Boolean, val at: Long)
@@ -31,6 +34,59 @@ class PitchScorer(private val ref: ShortArray) {
     /** How much of the song's singing has gone by (counted frames / all voiced frames). */
     private val voicedTotal = ref.count { it > 0 }.coerceAtLeast(1)
 
+    /**
+     * The original's phrases (frame ranges): singing with gaps under 0.5 s
+     * joined, at least 1 s of it. Each is scored on its own as it ends.
+     */
+    val phrases: List<IntRange> = buildList {
+        var start = -1
+        var end = -1
+        var voiced = 0
+        fun close() { if (start >= 0 && voiced >= 50) add(start..end); start = -1; voiced = 0 }
+        for (i in ref.indices) {
+            if (ref[i] <= 0) continue
+            if (start >= 0 && i - end > 25) close()
+            if (start < 0) start = i
+            end = i
+            voiced++
+        }
+        close()
+    }
+    private val pExp = FloatArray(phrases.size)
+    private val pGot = FloatArray(phrases.size)
+    private val pSung = IntArray(phrases.size)
+    private val pDone = BooleanArray(phrases.size)
+    private var phrase: PhraseScore? = null
+    private var seq = 0
+
+    /** The phrase [idx] is in (or -1). */
+    private fun phraseOf(idx: Int): Int {
+        var lo = 0
+        var hi = phrases.size - 1
+        while (lo <= hi) {
+            val m = (lo + hi) / 2
+            val r = phrases[m]
+            when {
+                idx < r.first -> hi = m - 1
+                idx > r.last -> lo = m + 1
+                else -> return m
+            }
+        }
+        return -1
+    }
+
+    /** Phrases that ended by [idx] and were sung along get their score (once). */
+    private fun closePhrases(idx: Int) {
+        for (p in phrases.indices) {
+            val r = phrases[p]
+            if (r.last + 5 > idx) break
+            if (pDone[p]) continue
+            pDone[p] = true
+            if (pSung[p] < 10 || pExp[p] < 0.5f * r.count { ref[it] > 0 }) continue  // not sung / skipped past
+            phrase = PhraseScore((100f * pGot[p] / (FULL * pExp[p])).roundToInt().coerceIn(0, 100), ++seq)
+        }
+    }
+
     private fun refAt(i: Int, key: Int): Float =
         if (i in ref.indices && ref[i] > 0) ref[i] / 100f + key else 0f
 
@@ -46,8 +102,14 @@ class PitchScorer(private val ref: ShortArray) {
         // Nobody should sing for ±0.3 s: what the mic hears is the room.
         if ((idx - 15..idx + 15).none { refAt(it, key) > 0f }) noise = (noise * 0.97f + rms * 0.03f).coerceIn(0.0005f, 0.2f)
         val sung = midi > 0f && rms > noise * 2f && rms > 0.002f
-        if (expectSinging) expected += 1f
+        val ph = phraseOf(idx)
+        closePhrases(idx)
+        if (expectSinging) {
+            expected += 1f
+            if (ph >= 0) pExp[ph] += 1f
+        }
         if (!sung) return
+        if (ph >= 0) pSung[ph]++
         var best = 99f
         var bestRef = 0f
         for (i in lo..hi) {
@@ -61,7 +123,10 @@ class PitchScorer(private val ref: ShortArray) {
             best <= 2f -> 1f - (best - 0.75f) / 1.25f
             else -> 0f
         }
-        if (expectSinging) got += hit
+        if (expectSinging) {
+            got += hit
+            if (ph >= 0) pGot[ph] += hit
+        }
         // On the lane: next to the note it was compared with (or the tune nearby), same octave.
         val near = if (bestRef > 0f) bestRef else (lo..hi).map { refAt(it, key) }.firstOrNull { it > 0f } ?: 0f
         val shown = if (near > 0f) midi + 12f * ((near - midi) / 12f).roundToInt() else midi
@@ -78,7 +143,7 @@ class PitchScorer(private val ref: ShortArray) {
     fun complete(): Boolean = expected >= voicedTotal * 0.5f
 
     @Synchronized
-    fun view(active: Boolean) = ScoreView(score(), trail.toList(), active)
+    fun view(active: Boolean) = ScoreView(score(), trail.toList(), active, phrase)
 
     companion object {
         /** The mic hears the singer about this much after the song position they sing to. */
