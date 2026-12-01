@@ -1,9 +1,6 @@
 package com.znikang.karaoke
 
-import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -107,15 +103,6 @@ fun KaraokeApp(vm: KaraokeViewModel = viewModel()) {
         vm.addFiles(uris)
     }
     val onPick = { pick.launch(arrayOf("audio/*")) }
-
-    // Android 13+: the separation progress notification needs permission (it runs either way).
-    val context = LocalContext.current
-    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
 
     var settings by remember { mutableStateOf(false) }
     val onSettings = { settings = true }
