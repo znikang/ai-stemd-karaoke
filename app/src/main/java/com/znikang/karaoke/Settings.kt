@@ -32,6 +32,10 @@ object Settings {
         prefs(c).getString("bgTheme", null)?.let { n -> BgTheme.entries.firstOrNull { it.name == n } } ?: BgTheme.AUTO
     fun setBgTheme(c: Context, t: BgTheme) = prefs(c).edit().putString("bgTheme", t.name).apply()
 
+    /** 新加入的歌交給 Mac 分離 (when one is paired; falls back to the phone when it can't be reached). */
+    fun useMac(c: Context): Boolean = prefs(c).getBoolean("useMac", false)
+    fun setUseMac(c: Context, on: Boolean) = prefs(c).edit().putBoolean("useMac", on).apply()
+
     /** 隨音樂: how much the background follows the beats and the stems (0 = 關, 0.5 = 柔和, 1 = 熱鬧). */
     fun bgMusic(c: Context): Float = prefs(c).getFloat("bgMusic", 1f)
     fun setBgMusic(c: Context, v: Float) = prefs(c).edit().putFloat("bgMusic", v).apply()

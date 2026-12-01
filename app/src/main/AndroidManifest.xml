@@ -22,7 +22,9 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:usesCleartextTraffic="true">
+        <!-- cleartext: StemDJ for Mac is plain HTTP on the local network (MacClient) -->
 
         <!-- FastRPC to the Hexagon DSP, needed by the QNN (NPU) backend. -->
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />

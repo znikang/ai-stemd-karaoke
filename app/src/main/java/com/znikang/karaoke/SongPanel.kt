@@ -20,7 +20,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** 歌單 (to sing) / 曲庫 / 處理中 (separation + lyrics timing queue) tabs. [controls] (portrait only) is a first tab. */
+/** 歌單 (to sing) / 曲庫 / 處理中 (separation + lyrics timing queue) / Mac tabs. [controls] (portrait only) is a first tab. */
 @Composable
 fun SongPanel(
     vm: KaraokeViewModel,
@@ -60,11 +60,12 @@ fun SongPanel(
         "歌單（${queue.size}）",
         "曲庫",
         if (separating > 0) "處理中（$separating）" else "處理中",
+        "Mac",
     )
     var tab by rememberSaveable { mutableIntStateOf(0) }
     if (tab >= tabs.size) tab = 0
     Column(modifier) {
-        TabRow(selectedTabIndex = tab, containerColor = Bg, contentColor = Accent) {
+        ScrollableTabRow(selectedTabIndex = tab, containerColor = Bg, contentColor = Accent, edgePadding = 0.dp) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
         val name = tabs[tab]
@@ -73,6 +74,7 @@ fun SongPanel(
                 name == "控制" -> controls?.invoke()
                 name.startsWith("歌單") -> QueueList(vm)
                 name == "曲庫" -> Library(vm, onAddFiles)
+                name == "Mac" -> MacTab(vm)
                 else -> SeparationList(vm)
             }
         }

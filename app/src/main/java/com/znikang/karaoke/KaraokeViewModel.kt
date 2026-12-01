@@ -195,7 +195,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         if (ContextCompat.checkSelfPermission(app, PhoneMusic.permission) == PackageManager.PERMISSION_GRANTED) scanPhone()
         _queue.value = prefs.getString("queue", "")!!.split("\n").filter { it.isNotEmpty() && Songs.original(app, it).length() > 1024 }
         // Songs waiting in the queue get separated (again) after a restart.
-        for (k in _queue.value) if (!Songs.isSeparated(app, k)) SeparationService.enqueue(app, k, k.substringBeforeLast('_'))
+        for (k in _queue.value) if (!Songs.isSeparated(app, k)) enqueueSeparation(k, k.substringBeforeLast('_'))
         viewModelScope.launch {
             var wasRunning = false
             npuTest.state.collect { if (wasRunning && !it.running) refreshNpu(); wasRunning = it.running }
@@ -326,7 +326,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             fetchLrclib(item.key, item.tags)
             refreshSongs()
             if (!Songs.isSeparated(app, item.key) && SeparationStatus.states.value[item.key] !is SepState.Running) {
-                SeparationService.enqueue(app, item.key, title)
+                enqueueSeparation(item.key, title)
             }
         }
         _adding.value = null
@@ -432,7 +432,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** 重新分離 a song that was stopped or failed. */
     fun separate(key: String) {
         val title = _songs.value.firstOrNull { it.key == key }?.title ?: key
-        SeparationService.enqueue(getApplication(), key, title)
+        enqueueSeparation(key, title)
     }
 
     /** 下一首 (切歌), or when a song ends. */
@@ -449,7 +449,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** 刪除 from the library (and the queue); a song still separating is stopped. */
     fun deleteSong(key: String) {
         val app = getApplication<Application>()
-        if (SeparationStatus.states.value[key] is SepState.Running) SeparationService.cancel(app, key)
+        if (SeparationStatus.states.value[key] is SepState.Running) cancelSeparation(key)
         setQueue(_queue.value.filter { it != key })
         if (key == songKey) {
             NativeBridge.setPlaying(handle, false)
@@ -601,7 +601,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
             publishSession()
             // The song being sung goes ahead of the others waiting to be separated.
-            SeparationService.enqueue(app, key, title, first = true)
+            enqueueSeparation(key, title, first = true)
         }
     }
 
@@ -653,7 +653,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Stops separating [key] (running or waiting). */
-    fun stopSeparation(key: String) = SeparationService.cancel(getApplication(), key)
+    fun stopSeparation(key: String) = cancelSeparation(key)
 
     fun seekTo(seconds: Float) {
         NativeBridge.seek(handle, seconds.toDouble().coerceAtLeast(0.0))
@@ -749,12 +749,174 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopSeparation() {
-        songKey?.let { SeparationService.cancel(getApplication(), it) }
+        songKey?.let { cancelSeparation(it) }
     }
 
     fun retrySeparation() {
         val key = songKey ?: return
-        SeparationService.enqueue(getApplication(), key, _state.value.title)
+        enqueueSeparation(key, _state.value.title)
+    }
+
+    /** Stops [key]'s separation, on the phone or on the Mac. */
+    fun cancelSeparation(key: String) {
+        macRuns.remove(key)?.let { run ->
+            run.job.cancel()
+            run.macId?.let { id -> viewModelScope.launch(Dispatchers.IO) { runCatching { mac.cancelJob(id) } } }
+            MacSeparation.active.remove(key)
+            SeparationStatus.set(key, SepState.Failed("已停止"))
+            return
+        }
+        SeparationService.cancel(getApplication(), key)
+    }
+
+    // -------------------------------------------------------------------- Mac (StemDJ for Mac)
+
+    val mac = MacClient(app)
+    private class MacRun(val job: Job) { @Volatile var macId: String? = null }
+    private val macRuns = java.util.concurrent.ConcurrentHashMap<String, MacRun>()
+    private val _macSongs = MutableStateFlow<List<MacSong>>(emptyList())
+    val macSongs: StateFlow<List<MacSong>> = _macSongs
+    private val _macStatus = MutableStateFlow("")
+    val macStatus: StateFlow<String> = _macStatus
+    private val _useMac = MutableStateFlow(Settings.useMac(app))
+    val useMac: StateFlow<Boolean> = _useMac
+
+    fun setUseMac(on: Boolean) {
+        Settings.setUseMac(getApplication(), on)
+        _useMac.value = on
+    }
+
+    suspend fun pairMac(m: MacService, code: String): String? = withContext(Dispatchers.IO) {
+        try { mac.pair(m, code); null } catch (e: Exception) { e.message ?: "配對失敗" }
+    }
+
+    /**
+     * Separation of [key]: on the Mac when 交給 Mac is on and one is paired
+     * (back to the phone if it can't be reached), else on the phone.
+     */
+    private fun enqueueSeparation(key: String, title: String, first: Boolean = false) {
+        if (key in MacSeparation.active) return
+        if (_useMac.value && mac.pairedName != null) separateOnMac(key, title)
+        else SeparationService.enqueue(getApplication(), key, title, first = first)
+    }
+
+    private fun separateOnMac(key: String, title: String) {
+        val app = getApplication<Application>()
+        MacSeparation.active += key
+        SeparationStatus.titles[key] = title
+        SeparationStatus.set(key, SepState.Running("交給 Mac", 0f))
+        val started = SystemClock.elapsedRealtime()
+        lateinit var run: MacRun
+        // Started after it is registered, so a quick failure can't leave a stale entry.
+        run = MacRun(viewModelScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val dir = MacSeparation.stemDir(app, key).apply { deleteRecursively() }
+                mac.separate(Uri.fromFile(Songs.original(app, key)), title.replace('/', '／') + ".wav", dir, onJobId = { run.macId = it }) { stage, p ->
+                    SeparationStatus.set(key, SepState.Running(stage, p))
+                }
+                SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
+                val id = MacSeparation.finish(app, key, withOriginal = false)
+                macRuns.remove(key)
+                MacSeparation.active.remove(key)
+                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f))
+                refreshSongs()
+                fetchMacLyrics(key, id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The Mac is off / elsewhere / failed: the phone does it.
+                macRuns.remove(key)
+                MacSeparation.active.remove(key)
+                withContext(Dispatchers.Main) {
+                    toast("Mac 分離不行（${e.message}），改用手機")
+                    SeparationService.enqueue(app, key, title, first = key == songKey)
+                }
+            }
+        })
+        macRuns[key] = run
+        run.job.start()
+    }
+
+    /** The Mac's library (songs dragged into StemDJ for Mac). */
+    fun refreshMacSongs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _macStatus.value = "讀取 Mac 曲庫…"
+            _macStatus.value = try {
+                _macSongs.value = mac.listSongs()
+                if (_macSongs.value.isEmpty()) "Mac 的曲庫是空的（把歌拖進 Mac 版 StemDJ）" else ""
+            } catch (e: Exception) {
+                "讀不到 Mac 曲庫：${e.message}"
+            }
+        }
+    }
+
+    /** A song the Mac already separated, into the 曲庫: six stems -> original, instrumental, vocals, + its lyrics. */
+    fun downloadFromMac(s: MacSong) {
+        val app = getApplication<Application>()
+        val key = "mac-" + s.id
+        if (key in MacSeparation.active) return
+        MacSeparation.active += key
+        SeparationStatus.titles[key] = s.title
+        SeparationStatus.set(key, SepState.Running("從 Mac 下載", 0f))
+        val started = SystemClock.elapsedRealtime()
+        val run = MacRun(viewModelScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                Songs.saveMeta(app, key, s.title)
+                mac.download(s.id, MacSeparation.stemDir(app, key)) { stage, p -> SeparationStatus.set(key, SepState.Running(stage, p)) }
+                SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
+                MacSeparation.finish(app, key, withOriginal = true)
+                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f))
+                refreshSongs()
+                fetchMacLyrics(key, s.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SeparationStatus.set(key, SepState.Failed("從 Mac 下載失敗：${e.message}"))
+            } finally {
+                macRuns.remove(key)
+                MacSeparation.active.remove(key)
+            }
+        })
+        macRuns[key] = run
+        run.job.start()
+    }
+
+    fun requestMacSeparate(s: MacSong) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { mac.requestSeparate(s.id) }.onFailure { withContext(Dispatchers.Main) { toast("${it.message}") } }
+            delay(500)
+            refreshMacSongs()
+        }
+    }
+
+    /** Keys of Mac songs already in the 曲庫. */
+    fun macOnPhone(): Set<String> = _songs.value.map { it.key }.filter { it.startsWith("mac-") }.map { it.removePrefix("mac-") }.toSet()
+
+    /**
+     * The Mac's word-timed lyrics for job [id] (it runs Whisper after separating):
+     * waits up to 3 minutes. Kept if word-timed, or if the song had none; else the
+     * phone's own lyrics work runs when the song is sung, as for any other.
+     */
+    private suspend fun fetchMacLyrics(key: String, id: String) {
+        if (id.isEmpty()) return
+        val app = getApplication<Application>()
+        repeat(36) {
+            when (val r = mac.lyrics(id)) {
+                is MacClient.MacLyrics.Ready -> {
+                    val l = SongLyrics.fromMac(r.json) ?: return
+                    val had = runCatching { lyricsStore.load(key) }.getOrNull()
+                    if (l.words.isNotEmpty() || had == null) {
+                        lyricsStore.save(key, l)
+                        Songs.whisperTriedMark(app, key).writeText("mac")
+                        refreshSongs()
+                        withContext(Dispatchers.Main) { if (songKey == key) loadLyrics(key) }
+                    }
+                    return
+                }
+                MacClient.MacLyrics.Pending -> delay(5_000)
+                else -> return
+            }
+        }
     }
 
     fun refreshNpu() {
@@ -768,6 +930,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        mac.stopDiscovery()
         // The engine belongs to the process (App); just stop the song.
         NativeBridge.setPlaying(handle, false)
         PlaybackService.update(getApplication(), session, null)

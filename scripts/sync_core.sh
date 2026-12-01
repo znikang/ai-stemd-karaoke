@@ -20,7 +20,8 @@ sed 's/Java_com_example_stemdj_NativeBridge_/Java_com_znikang_karaoke_NativeBrid
 # Kotlin shared as-is, with the package renamed.
 KT=app/src/main/java/com/znikang/karaoke
 # Lyrics: LRCLIB, LRC parsing, Whisper alignment (lyrics.json lives in files/songs/<key>).
-for f in AudioDecoder Lyrics LyricsAligner PhoneLyrics; do
+# MacClient: StemDJ for Mac (pairing, its library, upload -> separate -> download).
+for f in AudioDecoder Lyrics LyricsAligner PhoneLyrics MacClient; do
   sed -e 's/^package com.example.stemdj$/package com.znikang.karaoke/' \
       -e 's/File(context.filesDir, "stems")/File(context.filesDir, "songs")/' \
       "$SRC/app/src/main/java/com/example/stemdj/$f.kt" > "$KT/$f.kt"

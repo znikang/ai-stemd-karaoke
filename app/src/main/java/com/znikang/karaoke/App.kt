@@ -39,7 +39,8 @@ class App : Application() {
     private suspend fun watchSeparation() {
         while (true) {
             delay(5_000)
-            val running = SeparationStatus.states.value.filterValues { it is SepState.Running }
+            // (Songs going through the Mac run in this process, not in :separation.)
+            val running = SeparationStatus.states.value.filterValues { it is SepState.Running }.filterKeys { it !in MacSeparation.active }
             val lyricsBusy = SeparationStatus.lyrics.value.filterValues { !SeparationService.lyricsFinished(it) }
             if ((running.isEmpty() && lyricsBusy.isEmpty()) || separationProcessAlive()) continue
             // Lyrics work that died with the process (or never got there).

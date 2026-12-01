@@ -410,3 +410,22 @@ FN(jstring, buildMusicMap)(JNIEnv* env, jobject, jstring mix, jstring vocals, js
     }
     return jstr(env, err);
 }
+
+// Several 16-bit WAVs (same rate) summed into one (saturating): the Mac's stems
+// into the instrumental / the original. Null or an error message.
+FN(jstring, mixWavs)(JNIEnv* env, jobject, jobjectArray paths, jstring outPath) {
+    const int count = env->GetArrayLength(paths);
+    std::vector<std::string> in(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        auto js = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
+        in[static_cast<size_t>(i)] = str(env, js);
+        env->DeleteLocalRef(js);
+    }
+    std::string err;
+    try {
+        err = mixStems(in, str(env, outPath));
+    } catch (const std::bad_alloc&) {
+        err = "記憶體不足";
+    }
+    return jstr(env, err);
+}
