@@ -3,6 +3,7 @@ package com.znikang.karaoke
 import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,6 +73,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 返回: to the background like 主畫面, instead of closing the screen (which stopped
+        // the song and came back like a fresh start). Registered before the UI, so open
+        // sheets and dialogs still close first.
+        onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
         setContent { KaraokeApp() }
     }
 
