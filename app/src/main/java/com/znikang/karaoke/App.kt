@@ -72,5 +72,7 @@ class App : Application() {
     companion object {
         lateinit var instance: App
             private set
+        /** The app is on screen (MainActivity between onStart and onStop): background work slows down when not. */
+        @Volatile var visible = false
     }
 }

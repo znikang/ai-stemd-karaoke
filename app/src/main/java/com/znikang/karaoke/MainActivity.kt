@@ -78,6 +78,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { KaraokeApp() }
     }
+
+    override fun onStart() {
+        super.onStart()
+        App.visible = true
+    }
+
+    override fun onStop() {
+        App.visible = false
+        super.onStop()
+    }
 }
 
 private val Colors = darkColorScheme(

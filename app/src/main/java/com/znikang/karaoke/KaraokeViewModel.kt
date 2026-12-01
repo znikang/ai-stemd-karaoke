@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.view.KeyEvent
 import android.os.Bundle
+import android.os.SystemClock
 import android.media.MediaMetadata
 import android.content.Intent
 import android.util.Log
@@ -203,6 +204,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val v = FloatArray(5)
             var tick = 0
+            var pausedSince = 0L
             while (isActive) {
                 NativeBridge.getState(handle, v)
                 if (v[4] > 0.5f) {
@@ -218,7 +220,25 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (++tick % 20 == 0) NativeBridge.collectGarbage(handle)
-                delay(if (_state.value.playing) 33L else 200L)
+                // Battery: a low-latency audio stream wakes the CPU every few ms even while it
+                // plays silence, so close it 5 s after pausing (play opens it again).
+                val now = SystemClock.elapsedRealtime()
+                val playing = _state.value.playing
+                if (playing) pausedSince = 0L else if (pausedSince == 0L) pausedSince = now
+                if (!playing && streamOpen && now - pausedSince > 5_000) {
+                    NativeBridge.stop(handle)
+                    streamOpen = false
+                }
+                // Poll for the screen at ~30/s only while it shows; in the background just for
+                // the end of the song (next in the queue) and the shade's play / pause.
+                delay(
+                    when {
+                        App.visible && playing -> 33L
+                        App.visible -> 200L
+                        playing -> 250L
+                        else -> 1_000L
+                    },
+                )
             }
         }
         // Lyrics of the current song: progress text, and load them when they are made.
@@ -627,6 +647,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         // Nothing loaded yet (e.g. after a restart) or the song is over: start the 歌單.
         if ((st.status != KaraokeState.Status.Ready || ended) && _queue.value.isNotEmpty()) return next()
         if (st.status != KaraokeState.Status.Ready) return
+        // The stream is closed after a pause (battery): open it again first.
+        if (!st.playing && !streamOpen) streamOpen = NativeBridge.start(handle)
         NativeBridge.setPlaying(handle, !st.playing)
     }
 
