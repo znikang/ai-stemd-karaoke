@@ -146,24 +146,56 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * music.map of [key] into the state: made when it was separated, else now
-     * from the original (or, for songs separated before maps, the
-     * instrumental + vocals) — a second or two in the background.
+     * After a song is loaded: its music map (made now from the WAVs just read
+     * when it has none, or only one from before separation) and where the
+     * singing is, into the state; then the WAVs decoded for the load are deleted.
      */
-    private fun loadMusic(key: String) {
+    private fun afterLoad(key: String, mix: Songs.Wav, vocals: Songs.Wav?) {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val map = withContext(Dispatchers.Default) {
-                val f = MusicMap.file(Songs.dir(app, key))
-                val separated = Songs.isSeparated(app, key)
-                MusicMap.load(f)?.takeIf { it.withVocals || !separated } ?: run {
-                    val mix = if (separated) Songs.instrumental(app, key) else Songs.original(app, key)
-                    val err = NativeBridge.buildMusicMap(mix.path, if (separated) Songs.vocals(app, key).path else "", f.path)
-                    if (err != null) Log.w("Karaoke", "music map: $err")
-                    MusicMap.load(f)
+            val (map, vocal) = withContext(Dispatchers.Default) {
+                try {
+                    val f = MusicMap.file(Songs.dir(app, key))
+                    val map = MusicMap.load(f)?.takeIf { it.withVocals || vocals == null } ?: run {
+                        val err = NativeBridge.buildMusicMap(mix.file.path, vocals?.file?.path ?: "", f.path)
+                        if (err != null) Log.w("Karaoke", "music map: $err")
+                        MusicMap.load(f)
+                    }
+                    map to vocals?.let { VocalActivity.load(app, key, it.file) }
+                } finally {
+                    mix.done()
+                    vocals?.done()
                 }
             }
-            if (songKey == key) _state.update { it.copy(music = map) }
+            if (songKey == key) _state.update { it.copy(music = map, vocal = vocal ?: it.vocal) }
+        }
+    }
+
+    /**
+     * Songs from before MP3 storage (or left over by an interrupted separation):
+     * their WAVs encoded to MP3 and deleted, one at a time in the background,
+     * skipping songs being worked on.
+     */
+    private fun compressOldSongs() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            Songs.cleanCache(app)
+            delay(20_000)  // let the app settle first
+            val dirs = Songs.root(app).listFiles()?.filter { it.isDirectory }.orEmpty()
+            var done = 0
+            for (d in dirs) {
+                val key = d.name
+                val hasWav = listOf("original.wav", "instrumental.wav", "vocals.wav").any { File(d, it).length() > 44 }
+                if (!hasWav) continue
+                val busy = SeparationStatus.states.value[key] is SepState.Running || key in MacSeparation.active ||
+                    SeparationStatus.lyrics.value[key]?.let { it.isNotEmpty() && !SeparationService.lyricsFinished(it) } == true
+                if (busy) continue
+                runCatching { Songs.compress(app, key) }.onFailure { Log.w("Karaoke", "compress $key", it) }.onSuccess { done++ }
+            }
+            if (done > 0) {
+                refreshSongs()
+                withContext(Dispatchers.Main) { toast("已把 $done 首歌轉成 MP3 存（省空間）") }
+            }
         }
     }
 
@@ -191,9 +223,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refreshNpu()
         refreshSongs()
+        compressOldSongs()
         // Media library already allowed: index it (fills in tags of older 曲庫 songs).
         if (ContextCompat.checkSelfPermission(app, PhoneMusic.permission) == PackageManager.PERMISSION_GRANTED) scanPhone()
-        _queue.value = prefs.getString("queue", "")!!.split("\n").filter { it.isNotEmpty() && Songs.original(app, it).length() > 1024 }
+        _queue.value = prefs.getString("queue", "")!!.split("\n").filter { it.isNotEmpty() && Songs.exists(app, it) }
         // Songs waiting in the queue get separated (again) after a restart.
         for (k in _queue.value) if (!Songs.isSeparated(app, k)) enqueueSeparation(k, k.substringBeforeLast('_'))
         viewModelScope.launch {
@@ -304,12 +337,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             _adding.value = "讀取 ${i + 1}/${items.size}：$title"
             val err = withContext(Dispatchers.IO) {
                 try {
-                    val wav = Songs.original(app, item.key)
-                    if (wav.length() < 1024) {
-                        val tmp = File(wav.parentFile, "original.wav.part")
-                        AudioDecoder.decodeToWav(app, item.uri, tmp)
-                        if (!tmp.renameTo(wav)) error("無法寫入")
-                    }
+                    if (!Songs.exists(app, item.key)) keepSource(item.uri, item.key, item.fileName)
                     Songs.saveMeta(app, item.key, title)
                     lyricsStore.saveTags(item.key, item.tags)
                     null
@@ -587,18 +615,22 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 loadSeparated(key, keepPlace = false)
                 return@launch
             }
-            val err = withContext(Dispatchers.IO) {
+            // Kept compressed: decoded for this load (a second or two), then the WAV goes.
+            val (err, wav) = withContext(Dispatchers.IO) {
                 NativeBridge.setPlaying(handle, false)
-                NativeBridge.loadStems(handle, arrayOf(Songs.original(app, key).absolutePath))
+                val w = try { Songs.wav(app, key, Songs.Part.ORIGINAL) } catch (e: Exception) { return@withContext (e.message ?: "解碼失敗") to null }
+                    ?: return@withContext "找不到這首的檔案" to null
+                NativeBridge.loadStems(handle, arrayOf(w.file.path)) to w
             }
-            if (songKey != key) return@launch
-            if (err != null) {
-                _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了這首：$err") }
+            if (err != null || wav == null) {
+                wav?.done()
+                if (songKey == key) _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了這首：$err") }
                 return@launch
             }
+            afterLoad(key, wav, null)
+            if (songKey != key) return@launch
             setVocalGain(1f, fadeMs = 0)
             startPlaying(0f, true)
-            loadMusic(key)
             _state.update { it.copy(status = KaraokeState.Status.Ready, message = "", progress = 1f, hasVocalStem = false, vocalsOn = true) }
             publishSession()
             // The song being sung goes ahead of the others waiting to be separated.
@@ -616,12 +648,22 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val wasPlaying = if (keepPlace) _state.value.playing else true
         val vocalsOn = keepPlace  // a song that is ready from the start begins as 伴唱
         viewModelScope.launch {
-            val err = withContext(Dispatchers.IO) {
-                NativeBridge.loadStems(handle, arrayOf(Songs.instrumental(app, key).path, Songs.vocals(app, key).path))
+            // Both stems decoded for this load (MP3 -> WAV in the cache), then the WAVs go.
+            val (err, wavs) = withContext(Dispatchers.IO) {
+                var last: String? = null
+                for (attempt in 0..1) {  // a just-separated WAV may be encoded to MP3 meanwhile: once more
+                    val i = try { Songs.wav(app, key, Songs.Part.INSTRUMENTAL) } catch (e: Exception) { last = e.message; null }
+                    val v = try { Songs.wav(app, key, Songs.Part.VOCALS) } catch (e: Exception) { last = e.message; null }
+                    if (i != null && v != null) {
+                        val e = NativeBridge.loadStems(handle, arrayOf(i.file.path, v.file.path))
+                        if (e == null) return@withContext null to (i to v)
+                        last = e
+                    }
+                    i?.done(); v?.done()
+                }
+                (last ?: "找不到分好的檔") to null
             }
-            val vocal = withContext(Dispatchers.IO) { VocalActivity.load(app, key) }
-            if (songKey == key) _state.update { it.copy(vocal = vocal) }
-            if (songKey == key) loadMusic(key)
+            if (wavs != null) afterLoad(key, wavs.first, wavs.second)
             if (songKey != key) return@launch
             if (err != null) {
                 _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了分離後的檔：$err") }
@@ -813,15 +855,24 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val dir = MacSeparation.stemDir(app, key).apply { deleteRecursively() }
                 val timing = MacSeparation.Timing()
-                timing.bytes("上傳", Songs.original(app, key).length())
-                mac.separate(Uri.fromFile(Songs.original(app, key)), title.replace('/', '／') + ".wav", dir, onJobId = { run.macId = it }) { stage, p ->
-                    timing.stage(stage)
-                    SeparationStatus.set(key, SepState.Running(stage, p))
+                // The song as added (an MP3 is small); a WAV only if there is nothing else.
+                val src = Songs.source(app, key)
+                val wav = if (src == null) Songs.wav(app, key, Songs.Part.ORIGINAL) ?: error("找不到原曲") else null
+                val upload = src ?: wav!!.file
+                timing.bytes("上傳", upload.length())
+                try {
+                    mac.separate(Uri.fromFile(upload), title.replace('/', '／') + "." + upload.extension, dir,
+                        onJobId = { run.macId = it }, karaoke = true) { stage, p ->
+                        timing.stage(stage)
+                        SeparationStatus.set(key, SepState.Running(stage, p))
+                    }
+                } finally {
+                    wav?.done()
                 }
                 timing.bytes("下載", MacSeparation.stemBytes(app, key))
                 timing.mark("合成")
                 SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
-                val id = MacSeparation.finish(app, key, withOriginal = false)
+                val id = MacSeparation.finish(app, key)
                 macRuns.remove(key)
                 MacSeparation.active.remove(key)
                 val detail = "Mac：" + timing.summary()
@@ -871,14 +922,14 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 Songs.saveMeta(app, key, s.title)
                 val timing = MacSeparation.Timing()
-                mac.download(s.id, MacSeparation.stemDir(app, key)) { stage, p ->
+                mac.download(s.id, MacSeparation.stemDir(app, key), karaoke = true) { stage, p ->
                     timing.stage(stage)
                     SeparationStatus.set(key, SepState.Running(stage, p))
                 }
                 timing.bytes("下載", MacSeparation.stemBytes(app, key))
                 timing.mark("合成")
                 SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
-                MacSeparation.finish(app, key, withOriginal = true)
+                MacSeparation.finish(app, key)
                 val detail = "Mac：" + timing.summary()
                 SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f, detail = detail))
                 withContext(Dispatchers.Main) { toast("${s.title} 下載好了 · $detail") }
@@ -951,6 +1002,32 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.setPlaying(handle, false)
         PlaybackService.update(getApplication(), session, null)
         session.release()
+    }
+
+    /**
+     * The song as added, kept compressed as source.<ext>: an MP3 / M4A / OGG…
+     * copied as it is (after checking it decodes); a WAV / FLAC / AIFF encoded to MP3.
+     */
+    private fun keepSource(uri: Uri, key: String, fileName: String) {
+        val app = getApplication<Application>()
+        val dir = Songs.dir(app, key)
+        val ext = fileName.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "mp3"
+        val tmpWav = File(File(app.cacheDir, "wav").apply { mkdirs() }, "$key-add-${System.nanoTime()}.wav")
+        try {
+            // Decoding it once tells whether this phone can play it at all.
+            AudioDecoder.decodeToWav(app, uri, tmpWav)
+            if (ext in setOf("wav", "wave", "flac", "aif", "aiff", "aifc")) {
+                NativeBridge.encodeMp3(tmpWav.path, File(dir, "source.mp3").path, Songs.KBPS)?.let { error(it) }
+            } else {
+                val part = File(dir, "source.$ext.part")
+                (app.contentResolver.openInputStream(uri) ?: error("打不開檔案")).use { input ->
+                    part.outputStream().use { input.copyTo(it, 256 * 1024) }
+                }
+                if (!part.renameTo(File(dir, "source.$ext"))) error("無法寫入")
+            }
+        } finally {
+            tmpWav.delete()
+        }
     }
 
     private fun nameAndSize(uri: Uri): Pair<String, Long> {

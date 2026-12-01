@@ -50,6 +50,9 @@ object NativeBridge {
     external fun separate(handle: Long, inWav: String, outDir: String, listener: ProgressListener?): String?
     external fun cancelSeparation(handle: Long)
 
+    /** 16-bit WAV -> MP3 at [kbps] (songs are kept compressed). Null or an error. */
+    external fun encodeMp3(wavPath: String, mp3Path: String, kbps: Int): String?
+
     /** WAVs summed into [outPath] (the Mac's stems -> instrumental / original). Null or an error. */
     external fun mixWavs(paths: Array<String>, outPath: String): String?
 

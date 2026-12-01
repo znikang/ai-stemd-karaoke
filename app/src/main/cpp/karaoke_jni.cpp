@@ -24,6 +24,7 @@
 
 #include "AudioPlayer.h"
 #include "MusicMap.h"
+#include "Mp3File.h"
 #include "OnnxBackend.h"
 #include "Separator.h"  // loadStemFiles, separateWavFile
 #include "WavIO.h"
@@ -424,6 +425,17 @@ FN(jstring, mixWavs)(JNIEnv* env, jobject, jobjectArray paths, jstring outPath) 
     std::string err;
     try {
         err = mixStems(in, str(env, outPath));
+    } catch (const std::bad_alloc&) {
+        err = "記憶體不足";
+    }
+    return jstr(env, err);
+}
+
+// A 16-bit WAV -> MP3 (CBR [kbps]) — songs are kept compressed. Null or an error message.
+FN(jstring, encodeMp3)(JNIEnv* env, jobject, jstring wavPath, jstring mp3Path, jint kbps) {
+    std::string err;
+    try {
+        err = karaoke::encodeMp3File(str(env, wavPath), str(env, mp3Path), kbps);
     } catch (const std::bad_alloc&) {
         err = "記憶體不足";
     }

@@ -17,10 +17,11 @@ object VocalActivity {
     const val HOP_MS = 100L
 
     /** Cached next to the song as one byte per 0.1 s; computed from vocals.wav the first time. */
-    fun load(c: android.content.Context, key: String): BooleanArray? {
+    /** Cached in vocal.act; else worked out from [wavFile] (the vocals as a WAV) or vocals.wav if there. */
+    fun load(c: android.content.Context, key: String, wavFile: File? = null): BooleanArray? {
         val cache = File(Songs.dir(c, key), "vocal.act")
         if (cache.isFile && cache.length() > 0) return cache.readBytes().map { it != 0.toByte() }.toBooleanArray()
-        val wav = Songs.vocals(c, key)
+        val wav = wavFile ?: Songs.vocals(c, key)
         if (wav.length() <= 44) return null
         val on = runCatching { compute(wav) }.getOrNull() ?: return null
         runCatching { cache.writeBytes(ByteArray(on.size) { if (on[it]) 1 else 0 }) }

@@ -38,6 +38,25 @@ if(NOT EXISTS ${ORT_DIR}/headers/onnxruntime_cxx_api.h)
 endif()
 set(ORT_LIB ${ORT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so)
 
+# ---------------------------------------------------------------- LAME (MP3, LGPL; as in StemDJ)
+# Songs are kept as MP3 on the phone (Mp3File.cpp encodes a separation's WAVs).
+FetchContent_Declare(
+    lame
+    GIT_REPOSITORY https://github.com/lameproject/lame.git
+    GIT_TAG        1f5cc9487284d5950343aa5d4f70de433468070a  # 3.100
+)
+FetchContent_GetProperties(lame)
+if(NOT lame_POPULATED)
+    FetchContent_Populate(lame)   # sources only: LAME's own build is autotools
+endif()
+file(GLOB LAME_SOURCES ${lame_SOURCE_DIR}/libmp3lame/*.c)
+add_library(mp3lame STATIC ${LAME_SOURCES})
+target_include_directories(mp3lame
+    PUBLIC  ${lame_SOURCE_DIR}/include
+    PRIVATE ${lame_SOURCE_DIR}/libmp3lame ${CMAKE_CURRENT_SOURCE_DIR}/lame)
+target_compile_definitions(mp3lame PRIVATE HAVE_CONFIG_H)
+target_compile_options(mp3lame PRIVATE -O2 -w)
+
 # ---------------------------------------------------------------- whisper.cpp (MIT)
 # Word-timed lyrics on the phone. CPU only (ggml, NEON + OpenMP), pinned tag (as StemDJ).
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -80,6 +99,7 @@ add_library(karaoke SHARED
     ${CORE_DIR}/OnnxBackend.cpp
     AudioPlayer.cpp
     MusicMap.cpp
+    Mp3File.cpp
     karaoke_jni.cpp
     whisper_jni.cpp)
 
@@ -87,6 +107,6 @@ target_include_directories(karaoke PRIVATE ${CORE_DIR} ${CMAKE_CURRENT_SOURCE_DI
 target_compile_options(karaoke PRIVATE -Wall -Wextra -O2)
 # whisper.cpp (ggml) uses OpenMP: link it statically, as StemDJ does.
 target_link_options(karaoke PRIVATE -fopenmp -static-openmp)
-target_link_libraries(karaoke demucs_onnx whisper ${ORT_LIB} oboe::oboe log android)
+target_link_libraries(karaoke demucs_onnx whisper mp3lame ${ORT_LIB} oboe::oboe log android)
 # Android 15+ devices may use 16 KB pages.
 target_link_options(karaoke PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

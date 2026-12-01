@@ -231,12 +231,16 @@ class SeparationService : Service() {
             NativeBridge.loadModel(app.native, model.path, job.npuConfig)?.let { error(it) }
             npu = NativeBridge.npuActive(app.native)
             if (cancelRequested.get()) throw InterruptedException()
-            val original = Songs.original(this, job.key)
-            if (!original.isFile) error("找不到原曲檔")
+            report("解碼原曲", 0f)
+            val original = Songs.wav(this, job.key, Songs.Part.ORIGINAL) ?: error("找不到原曲檔")
             val stage = if (npu) "分離人聲 · NPU" else "分離人聲"
-            val err = NativeBridge.separate(app.native, original.path, Songs.dir(this, job.key).path, ProgressListener { p ->
-                report(stage, p)
-            })
+            val err = try {
+                NativeBridge.separate(app.native, original.file.path, Songs.dir(this, job.key).path, ProgressListener { p ->
+                    report(stage, p)
+                })
+            } finally {
+                original.done()
+            }
             SeparationStatus.send(this, job.key, when (err) {
                 null -> SepState.Done((SystemClock.elapsedRealtime() - t0) / 1000f, npu)
                 "cancelled" -> SepState.Failed("已取消")
@@ -253,6 +257,8 @@ class SeparationService : Service() {
             if (separated) runCatching { VocalActivity.load(this, job.key) }
             if (separated && !cancelRequested.get()) makeLyrics(job)
         } finally {
+            // Kept as MP3 only: the WAVs just made (and an older version's original.wav) are encoded and deleted.
+            if (separated) runCatching { Songs.compress(this, job.key) }.onFailure { Log.w("Karaoke", "compress", it) }
             current = null
             if (wakeLock.isHeld) wakeLock.release()
             finishOne()
@@ -273,11 +279,17 @@ class SeparationService : Service() {
         }
         val phone = PhoneLyrics(this)
         try {
-            val vocals = Songs.vocals(this, job.key).takeIf { it.length() > 44 } ?: Songs.original(this, job.key)
+            // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
+            val vocals = Songs.wav(this, job.key, Songs.Part.VOCALS) ?: Songs.wav(this, job.key, Songs.Part.ORIGINAL)
+                ?: error("找不到人聲")
             val tags = store.loadTags(job.key) ?: SongTags(job.title, "", "", 0.0)
-            val l = phone.make(vocals, have, tags) { msg ->
-                SeparationStatus.sendLyrics(this, job.key, msg)
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$msg", 1f))
+            val l = try {
+                phone.make(vocals.file, have, tags) { msg ->
+                    SeparationStatus.sendLyrics(this, job.key, msg)
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${job.title}：$msg", 1f))
+                }
+            } finally {
+                vocals.done()
             }
             Songs.whisperTriedMark(this, job.key).writeText("")
             if (l != null) {

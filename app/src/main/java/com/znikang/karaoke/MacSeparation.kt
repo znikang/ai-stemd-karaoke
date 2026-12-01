@@ -6,10 +6,10 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Songs separated by StemDJ for Mac (MacClient): its six BS-RoFormer SW
- * stems become the same files a phone separation makes — vocals.wav and
- * instrumental.wav (every other stem mixed) — so the rest of the app can't
- * tell the difference.
+ * Songs separated by StemDJ for Mac (MacClient): what it sends — two MP3s
+ * (instrumental, vocals), or six WAV stems from an older Mac — becomes the
+ * same files a phone separation makes, vocals.wav and instrumental.wav, so the
+ * rest of the app can't tell the difference.
  */
 object MacSeparation {
     /** Songs on their way through the Mac (main process): the separation watchdog leaves them alone. */
@@ -57,32 +57,49 @@ object MacSeparation {
     fun stemDir(c: Context, key: String) = File(Songs.dir(c, key), "mac_stems")
 
     /**
-     * The Mac's stems in [stemDir] -> the song's files; [withOriginal] also
-     * writes original.wav (all stems mixed) for songs that only exist on the Mac.
-     * Then the music map (background) and the stems are deleted. Returns the
-     * Mac's job id (for its lyrics). Blocking: call from Dispatchers.IO.
+     * What the Mac sent in [stemDir] -> the song's instrumental.mp3 and
+     * vocals.mp3: its two MP3s as they are, or (an older Mac) its six WAV stems
+     * with every one but the vocals mixed, then encoded. The music map and the
+     * singing activity are worked out from the WAVs on the way; the download is
+     * deleted. Returns the Mac's job id (for its lyrics). Blocking: Dispatchers.IO.
      */
-    fun finish(c: Context, key: String, withOriginal: Boolean): String {
+    fun finish(c: Context, key: String): String {
         val dir = stemDir(c, key)
-        val stems = dir.listFiles { f -> f.isFile && f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
-        val vocals = stems.firstOrNull { it.name == "vocals.wav" } ?: throw IOException("Mac 沒有給人聲軌")
-        val others = stems.filter { it != vocals }
-        if (others.isEmpty()) throw IOException("Mac 沒有給伴奏的軌")
         val id = File(dir, "mac_id").takeIf { it.isFile }?.readText()?.trim().orEmpty()
-
-        fun mix(inputs: List<File>, target: File) {
-            val tmp = File(target.parentFile, target.name + ".part")
-            NativeBridge.mixWavs(inputs.map { it.path }.toTypedArray(), tmp.path)?.let { throw IOException(it) }
-            if (!tmp.renameTo(target)) throw IOException("存不了 ${target.name}")
+        val instMp3 = File(dir, "instrumental.mp3")
+        val vocMp3 = File(dir, "vocals.mp3")
+        if (instMp3.isFile && vocMp3.isFile) {
+            fun keep(from: File, to: File) { if (!from.renameTo(to)) { from.copyTo(to, overwrite = true); from.delete() } }
+            keep(instMp3, Songs.instrumentalMp3(c, key))
+            keep(vocMp3, Songs.vocalsMp3(c, key))
+            Songs.instrumental(c, key).delete()
+            Songs.vocals(c, key).delete()
+        } else {
+            val stems = dir.listFiles { f -> f.isFile && f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
+            val vocals = stems.firstOrNull { it.name == "vocals.wav" } ?: throw IOException("Mac 沒有給人聲軌")
+            val others = stems.filter { it != vocals }
+            if (others.isEmpty()) throw IOException("Mac 沒有給伴奏的軌")
+            val inst = Songs.instrumental(c, key)
+            val tmp = File(inst.parentFile, inst.name + ".part")
+            NativeBridge.mixWavs(others.map { it.path }.toTypedArray(), tmp.path)?.let { throw IOException(it) }
+            if (!tmp.renameTo(inst)) throw IOException("存不了伴奏")
+            val voc = Songs.vocals(c, key)
+            if (!vocals.renameTo(voc)) vocals.copyTo(voc, overwrite = true)
         }
-        if (withOriginal) mix(stems, Songs.original(c, key))
-        mix(others, Songs.instrumental(c, key))
-        val v = Songs.vocals(c, key)
-        if (!vocals.renameTo(v)) vocals.copyTo(v, overwrite = true)
-        File(Songs.dir(c, key), "vocal.act").delete()
-        // Beats, levels and sections for the background, from what we now have.
-        NativeBridge.buildMusicMap(Songs.instrumental(c, key).path, v.path, MusicMap.file(Songs.dir(c, key)).path)
         dir.deleteRecursively()
+        // Beats / levels / sections and where the singing is, from WAVs (decoded for this if need be).
+        File(Songs.dir(c, key), "vocal.act").delete()
+        val i = Songs.wav(c, key, Songs.Part.INSTRUMENTAL)
+        val v = Songs.wav(c, key, Songs.Part.VOCALS)
+        try {
+            if (i != null && v != null) {
+                NativeBridge.buildMusicMap(i.file.path, v.file.path, MusicMap.file(Songs.dir(c, key)).path)
+                VocalActivity.load(c, key, v.file)
+            }
+        } finally {
+            i?.done(); v?.done()
+        }
+        Songs.compress(c, key)  // the WAVs of an older Mac's stems -> MP3 (nothing to do for MP3s)
         return id
     }
 }
