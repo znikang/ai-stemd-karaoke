@@ -86,7 +86,9 @@ add_library(karaoke SHARED
     AudioPlayer.cpp
     MusicMap.cpp
     karaoke_jni.cpp
-    whisper_jni.cpp)
+    whisper_jni.cpp
+    sensevoice.cpp
+    sensevoice_jni.cpp)
 
 target_include_directories(karaoke PRIVATE ${CORE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(karaoke PRIVATE -Wall -Wextra -O2)

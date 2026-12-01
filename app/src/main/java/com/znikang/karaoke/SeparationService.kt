@@ -118,7 +118,10 @@ class SeparationService : Service() {
      * [npuConfig] "" = CPU (passed in by the main process, which owns the settings).
      * [lyricsOnly]: the song is separated already, only make its lyrics.
      */
-    private data class Job(val key: String, val title: String, val npuConfig: String, val lyricsOnly: Boolean = false)
+    private data class Job(
+        val key: String, val title: String, val npuConfig: String, val lyricsOnly: Boolean = false,
+        val model: LyricsModel = LyricsModel.WHISPER_TURBO,  // 設定 → 歌詞辨識模型
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** Waiting jobs; the song being sung goes to the front ([EXTRA_FIRST]). */
@@ -199,7 +202,8 @@ class SeparationService : Service() {
         cancelled.remove(key)
         queued.add(key)
         val lyricsOnly = intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)
-        val job = Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly)
+        val job = Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly,
+            LyricsModel.of(intent.getStringExtra(EXTRA_MODEL)))
         place(job, first)
         Log.i("Karaoke", "queued ${if (lyricsOnly) "lyrics" else "separation"} $key first=$first; running=$current; waiting=${queue.map { it.key }}")
         if (!lyricsOnly) SeparationStatus.send(this, key, SepState.Running(waitingStage(), 0f))
@@ -380,7 +384,7 @@ class SeparationService : Service() {
             SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
             return
         }
-        val phone = PhoneLyrics(this)
+        val phone = PhoneLyrics(this, asr = job.model.asr(this))
         try {
             // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
             val vocals = Songs.wav(this, job.key, Songs.Part.VOCALS) ?: Songs.wav(this, job.key, Songs.Part.ORIGINAL)
@@ -399,8 +403,11 @@ class SeparationService : Service() {
                 return
             }
             Songs.whisperTriedMark(this, job.key).writeText("")
+            // Which model, how long it listened, how much it matched: to compare them (歌詞 → 目前).
+            val how = "${job.model.label}，聽 ${phone.lastListenSeconds.toInt()} 秒，對上 ${(phone.lastMatched * 100).toInt()}%"
+            Log.i("Karaoke", "lyrics ${job.key}: $how; ${if (l != null) "saved" else "none"}")
             if (l != null) {
-                store.save(job.key, l)
+                store.save(job.key, if (l.source.startsWith("手機")) l.copy(source = "${l.source} · $how") else l)
                 SeparationStatus.sendLyrics(this, job.key, SeparationStatus.LYRICS_DONE)
             } else {
                 // Nothing found or heard (an instrumental): remember it, don't redo it every time.
@@ -488,6 +495,7 @@ class SeparationService : Service() {
         private const val EXTRA_NPU = "npu"
         private const val EXTRA_LYRICS_ONLY = "lyricsOnly"
         private const val EXTRA_FIRST = "first"
+        private const val EXTRA_MODEL = "lyricsModel"
         const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
         const val LYRICS_WAITING = "排隊抓歌詞（正在分離的那首做完就輪到）"
         const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
@@ -527,7 +535,8 @@ class SeparationService : Service() {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_LYRICS_ONLY, true).putExtra(EXTRA_FIRST, first).putExtra(EXTRA_VISIBLE, App.visible),
+                    .putExtra(EXTRA_LYRICS_ONLY, true).putExtra(EXTRA_FIRST, first).putExtra(EXTRA_VISIBLE, App.visible)
+                    .putExtra(EXTRA_MODEL, Settings.lyricsModel(context)),
             )
         }
 
@@ -542,7 +551,7 @@ class SeparationService : Service() {
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
                     .putExtra(EXTRA_NPU, Settings.separationConfig(context)).putExtra(EXTRA_FIRST, first)
-                    .putExtra(EXTRA_VISIBLE, App.visible),
+                    .putExtra(EXTRA_VISIBLE, App.visible).putExtra(EXTRA_MODEL, Settings.lyricsModel(context)),
             )
         }
 

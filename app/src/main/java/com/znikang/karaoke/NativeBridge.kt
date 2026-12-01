@@ -60,6 +60,12 @@ object NativeBridge {
     external fun whisperInit(modelPath: String): Long
     external fun whisperFree(ctx: Long)
     /** JSON [{"text", "words": [{"w", "s", "e"}]}] or null. Slow: background thread. */
+    // --- SenseVoice-Small (sensevoice_jni.cpp): the same JSON as Whisper, much faster ---
+    external fun senseVoiceInit(modelPath: String, tokensPath: String, threads: Int): Long
+    external fun senseVoiceFree(handle: Long)
+    external fun senseVoiceCancel()
+    external fun senseVoiceTranscribeWav(handle: Long, wavPath: String, language: String?): String?
+
     /** Stops a whisperTranscribeWav running on another thread, or the next one (it returns null), until reset. */
     external fun whisperCancel()
     /** Lets transcriptions run again after whisperCancel(). */

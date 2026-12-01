@@ -31,6 +31,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +79,8 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             SubtitleSettings(vm)
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             ScoringSettings(vm)
+            HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
+            LyricsModelSettings()
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -172,6 +181,39 @@ private fun BackgroundSettings(vm: KaraokeViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((label, v) in listOf("關" to 0f, "柔和" to 0.5f, "熱鬧" to 1f))
             FilterChip(selected = s.bgMusic == v, onClick = { vm.setBgMusic(v) }, label = { Text(label) })
+    }
+}
+
+/**
+ * 歌詞辨識模型: what 對歌詞時間 listens with, to compare on real songs (曲庫 ⋯ →
+ * 重新對時間 with another model; 歌詞 → 目前 says which, how long and how much matched).
+ */
+@Composable
+private fun LyricsModelSettings() {
+    val context = LocalContext.current
+    var chosen by remember { mutableStateOf(LyricsModel.of(Settings.lyricsModel(context))) }
+    var version by remember { mutableIntStateOf(0) }
+    val downloaded by produceState(emptySet<LyricsModel>(), version) {
+        value = withContext(Dispatchers.IO) { LyricsModel.entries.filter { it.downloaded(context) }.toSet() }
+    }
+    val scope = rememberCoroutineScope()
+    Text("歌詞辨識模型", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Text("對歌詞時間時聽人聲用的模型。換了之後，到曲庫的歌「⋯ → 重新對時間」就會用新的；" +
+        "歌詞 → 上方「目前」會寫用了哪個、聽了幾秒、對上多少。第一次用會先下載。", color = TextDim, fontSize = 13.sp)
+    for (m in LyricsModel.entries) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+            chosen = m
+            Settings.setLyricsModel(context, m.name)
+        }) {
+            RadioButton(selected = chosen == m, onClick = { chosen = m; Settings.setLyricsModel(context, m.name) })
+            Column(Modifier.weight(1f)) {
+                Text(m.label, color = TextMain, fontSize = 15.sp)
+                Text(m.note + if (m in downloaded) " · 已下載" else " · 要下載約 ${m.sizeMb} MB", color = TextDim, fontSize = 12.sp)
+            }
+            if (m in downloaded && m != chosen) TextButton(onClick = {
+                scope.launch { withContext(Dispatchers.IO) { m.delete(context) }; version++ }
+            }) { Text("刪除") }
+        }
     }
 }
 

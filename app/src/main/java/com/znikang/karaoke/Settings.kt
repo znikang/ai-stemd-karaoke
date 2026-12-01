@@ -42,6 +42,10 @@ object Settings {
 
     /** 音準評分: the phone's mic listens to the room's singing (needs the mic permission). */
     fun scoring(c: Context): Boolean = prefs(c).getBoolean("scoring", false)
+
+    /** 歌詞辨識模型 (LyricsModel's name): what 對歌詞時間 listens with. */
+    fun lyricsModel(c: Context): String = prefs(c).getString("lyricsModel", LyricsModel.WHISPER_TURBO.name)!!
+    fun setLyricsModel(c: Context, name: String) = prefs(c).edit().putString("lyricsModel", name).apply()
     fun setScoring(c: Context, on: Boolean) = prefs(c).edit().putBoolean("scoring", on).apply()
 
     /** The plan to separate with now: "" = CPU. */
