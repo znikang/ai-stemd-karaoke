@@ -611,6 +611,46 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { lyricsStore.save(key, n) }
     }
 
+    /**
+     * 重新對時間: the same lyrics (a version picked by hand stays), timed to the
+     * vocals again by Whisper with the current aligner. Starts from the LRC's own
+     * line times when LRCLIB still has these lyrics (aligned lyrics keep only
+     * their aligned times), else from the times shown now (marks and 早／晚 in).
+     */
+    fun retimeLyrics(key: String) {
+        val app = getApplication<Application>()
+        val title = _songs.value.firstOrNull { it.key == key }?.title ?: key
+        viewModelScope.launch {
+            val reset = withContext(Dispatchers.IO) {
+                val l = lyricsStore.load(key)
+                if (l != null && l.synced.isNotEmpty()) {
+                    val lines = l.synced.map { it.text }
+                    val tags = lyricsStore.loadTags(key) ?: SongTags(title, "", "", 0.0)
+                    fun same(a: String, b: String) = LyricsAligner.normalize(a).filter { !it.isWhitespace() } ==
+                        LyricsAligner.normalize(b).filter { !it.isWhitespace() }
+                    val lrc = runCatching { LrcLib.find(tags) }.getOrNull()?.synced?.let { LrcParser.parse(it) }
+                        ?.filter { it.text.isNotBlank() }
+                        ?.takeIf { p -> p.size == lines.size && p.indices.count { same(p[it].text, lines[it]) } >= lines.size * 0.8 }
+                    val times = lrc?.map { it.timeMs } ?: l.synced.indices.map { l.timeOf(it) }
+                    val n = l.copy(
+                        synced = lines.indices.map { LyricLine(times[it], lines[it]) },
+                        words = emptyList(), offsetMs = 0, anchors = emptyList(),
+                    )
+                    lyricsStore.save(key, n)
+                }
+                Songs.noLyricsMark(app, key).delete()
+                Songs.whisperTriedMark(app, key).delete()
+                lyricsStore.load(key)
+            }
+            SeparationStatus.setLyrics(key, "")
+            if (key == songKey) _state.update { it.copy(lyrics = reset, lyricsStatus = SeparationService.LYRICS_WAITING) }
+            SeparationService.enqueueLyrics(app, key, title)
+        }
+    }
+
+    /** The song on stage (its library key), if any. */
+    fun currentKey(): String? = songKey
+
     /** 抓歌詞 again (from the 曲庫). */
     fun remakeLyrics(key: String) {
         val app = getApplication<Application>()
