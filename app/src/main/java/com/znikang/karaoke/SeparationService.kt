@@ -127,6 +127,8 @@ class SeparationService : Service() {
     private val queued = ConcurrentHashMap.newKeySet<String>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var current: String? = null
+    @Volatile private var currentTitle = ""
+    @Volatile private var currentLyrics = false
     @Volatile private var lastStartId = 0
     private val pending = AtomicInteger(0)
     private var lastPct = -1
@@ -186,17 +188,53 @@ class SeparationService : Service() {
         pending.incrementAndGet()
         cancelled.remove(key)
         queued.add(key)
-        if (!intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)) SeparationStatus.send(this, key, SepState.Running("排隊中", 0f))
         val lyricsOnly = intent.getBooleanExtra(EXTRA_LYRICS_ONLY, false)
         val job = Job(key, intent.getStringExtra(EXTRA_TITLE) ?: "", intent.getStringExtra(EXTRA_NPU) ?: "", lyricsOnly)
-        if (first) queue.addFirst(job) else queue.addLast(job)
+        place(job, first)
+        Log.i("Karaoke", "queued ${if (lyricsOnly) "lyrics" else "separation"} $key first=$first; running=$current; waiting=${queue.map { it.key }}")
+        if (!lyricsOnly) SeparationStatus.send(this, key, SepState.Running(waitingStage(), 0f))
         return START_NOT_STICKY
+    }
+
+    /**
+     * Separations go before lyrics work (Whisper, 1-2 min a song, more the first
+     * time: the model download): a song to sing must not wait behind 重新對時間.
+     * [first]: the song being sung, at the front of its kind.
+     */
+    private fun place(job: Job, first: Boolean) = synchronized(queue) {
+        val l = ArrayList(queue)
+        val seps = l.count { !it.lyricsOnly }
+        val at = when {
+            !job.lyricsOnly && first -> 0
+            !job.lyricsOnly -> seps          // after the separations, before any lyrics work
+            first -> seps                    // lyrics: first of the lyrics work
+            else -> l.size
+        }
+        l.add(at, job)
+        queue.clear()
+        queue.addAll(l)
+    }
+
+    /** "排隊中｜<what is running now>" (the 曲庫 shows 等分離（前面：…）). */
+    private fun waitingStage(): String {
+        val c = current ?: return "排隊中"
+        val what = if (currentLyrics) "對歌詞時間" else "分離"
+        return "排隊中｜$what「${currentTitle.ifEmpty { c }}」"
+    }
+
+    /** Waiting separations: what they wait for now. */
+    private fun announceWaiting() {
+        for (j in queue) if (!j.lyricsOnly) SeparationStatus.send(this, j.key, SepState.Running(waitingStage(), 0f))
     }
 
     private fun run(job: Job) {
         val app = App.instance
         cancelRequested.set(false)
         current = job.key
+        currentTitle = job.title
+        currentLyrics = job.lyricsOnly
+        Log.i("Karaoke", "start ${if (job.lyricsOnly) "lyrics" else "separation"} ${job.key}; waiting=${queue.map { it.key }}")
+        announceWaiting()
         lastPct = -1
         lastStage = ""
         val wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)

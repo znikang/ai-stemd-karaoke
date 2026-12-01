@@ -190,7 +190,7 @@ private fun SeparationList(vm: KaraokeViewModel) {
     // (key, what, waiting): separating, then lyrics timing; the running ones first, order kept.
     val rows = (sep.entries.filter { it.value is SepState.Running }.map { e ->
         val st = e.value as SepState.Running
-        Triple(e.key, if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%", st.stage == "排隊中")
+        Triple(e.key, if (st.stage.startsWith("排隊中")) waitingLabel(st.stage) else "${st.stage} ${(st.progress * 100).toInt()}%", st.stage.startsWith("排隊中"))
     } + lyricsWork.entries.filter { it.value.isNotEmpty() && !SeparationService.lyricsFinished(it.value) }.map { e ->
         Triple(e.key, if (e.value == SeparationService.LYRICS_WAITING) "等對歌詞時間" else e.value, e.value == SeparationService.LYRICS_WAITING)
     }).sortedBy { if (it.third) 1 else 0 }
@@ -217,13 +217,17 @@ private fun SeparationList(vm: KaraokeViewModel) {
     }
 }
 
+/** "排隊中｜分離「歌名」" -> 等分離（前面：分離「歌名」）. */
+private fun waitingLabel(stage: String): String =
+    stage.substringAfter('｜', "").let { if (it.isEmpty()) "等分離" else "等分離（前面：$it）" }
+
 /** Two facts per song: 伴唱 (separation) and 歌詞, e.g. "伴唱可用 · 逐字歌詞". */
 @Composable
 private fun SepLabel(song: Song?, st: SepState?) {
     val lyricsWork by SeparationStatus.lyrics.collectAsStateWithLifecycle()
     val (sep, sepColor) = when {
         song?.separated == true || st is SepState.Done -> "伴唱可用" to Color(0xFF4CC38A)
-        st is SepState.Running -> (if (st.stage == "排隊中") "等分離" else "${st.stage} ${(st.progress * 100).toInt()}%") to TextDim
+        st is SepState.Running -> (if (st.stage.startsWith("排隊中")) waitingLabel(st.stage) else "${st.stage} ${(st.progress * 100).toInt()}%") to TextDim
         st is SepState.Failed -> (if (st.message == "已取消") "沒有分離（只有原唱）" else "分離失敗") to Color(0xFFFF6B6B)
         else -> "只有原唱" to TextDim
     }
