@@ -785,7 +785,27 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Stops separating [key] (running or waiting). */
-    fun stopSeparation(key: String) = cancelSeparation(key)
+    /**
+     * 停止 in the work list: the separation, or the lyrics timing. Stopping Whisper ends
+     * the separation process, so what was waiting there is queued again after it.
+     */
+    fun stopSeparation(key: String) {
+        val app = getApplication<Application>()
+        val waitingSep = SeparationStatus.states.value.filter { (k, v) ->
+            k != key && v is SepState.Running && v.stage.startsWith("排隊中") && k !in MacSeparation.active
+        }.keys
+        val waitingLyrics = SeparationStatus.lyrics.value.filter { (k, v) -> k != key && v == SeparationService.LYRICS_WAITING }.keys
+        cancelSeparation(key)
+        if (waitingSep.isEmpty() && waitingLyrics.isEmpty()) return
+        viewModelScope.launch {
+            delay(2_000)
+            // (Still queued in a live process: these are ignored there.)
+            for (k in waitingSep) if ((SeparationStatus.states.value[k] as? SepState.Running)?.stage?.startsWith("排隊中") == true)
+                SeparationService.enqueue(app, k, SeparationStatus.titles[k] ?: k)
+            for (k in waitingLyrics) if (SeparationStatus.lyrics.value[k] == SeparationService.LYRICS_WAITING)
+                SeparationService.enqueueLyrics(app, k, SeparationStatus.titles[k] ?: k, first = false)
+        }
+    }
 
     fun seekTo(seconds: Float) {
         NativeBridge.seek(handle, seconds.toDouble().coerceAtLeast(0.0))

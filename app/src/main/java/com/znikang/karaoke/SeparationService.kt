@@ -164,10 +164,13 @@ class SeparationService : Service() {
             if (key != null && key != current && key in queued) {
                 cancelled.add(key)
                 if (queue.firstOrNull { it.key == key }?.lyricsOnly == true) {
-                    SeparationStatus.sendLyrics(this, key, "歌詞失敗：已取消")
+                    Songs.whisperTriedMark(this, key).writeText("stopped")  // not again by itself
+                    SeparationStatus.sendLyrics(this, key, LYRICS_STOPPED)
                 } else {
                     SeparationStatus.send(this, key, SepState.Failed("已取消"))
                 }
+            } else if ((key == null || key == current) && inWhisper) {
+                stopWhisper(current ?: key ?: "")
             } else if (key == null || key == current) {
                 cancelRequested.set(true)
                 NativeBridge.cancelSeparation(App.instance.native)
@@ -259,6 +262,21 @@ class SeparationService : Service() {
             Log.i("Karaoke", "app hidden during Whisper: ending the separation process")
             android.os.Process.killProcess(android.os.Process.myPid())
         }
+    }
+
+    /**
+     * 停止 on a song Whisper is timing: whisper.cpp can't be stopped reliably mid-pass,
+     * so this process ends (the app queues the songs that were waiting here again).
+     * Not run again by itself; 重新對時間 does it.
+     */
+    private fun stopWhisper(key: String) {
+        if (key.isNotEmpty()) {
+            Songs.whisperTriedMark(this, key).writeText("stopped")
+            SeparationStatus.sendLyrics(this, key, LYRICS_STOPPED)
+        }
+        NativeBridge.whisperCancel()
+        Log.i("Karaoke", "停止 during Whisper ($key): ending the separation process; waiting=${queue.map { it.key }}")
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     private fun run(job: Job) {
@@ -475,6 +493,7 @@ class SeparationService : Service() {
         const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
         /** Whisper waits for the app to be on screen again (it is not run in the background). */
         const val LYRICS_PAUSED = "回到 App 時再對歌詞時間"
+        const val LYRICS_STOPPED = "已停止對歌詞時間（可在曲庫 ⋯ 重新對時間）"
         private const val ACTION_HIDDEN = "hidden"
         private const val ACTION_SHOWN = "shown"
         private const val EXTRA_VISIBLE = "visible"
@@ -500,7 +519,7 @@ class SeparationService : Service() {
 
         /** A lyrics status that is not going to change by itself. */
         fun lyricsFinished(msg: String) =
-            msg == SeparationStatus.LYRICS_DONE || msg == NO_LYRICS || msg == LYRICS_BROKEN || msg == LYRICS_PAUSED || msg.startsWith("歌詞失敗")
+            msg == SeparationStatus.LYRICS_DONE || msg == NO_LYRICS || msg == LYRICS_BROKEN || msg == LYRICS_PAUSED || msg == LYRICS_STOPPED || msg.startsWith("歌詞失敗")
 
         /** Main process: make the lyrics of a song that is separated already (or re-time them). */
         fun enqueueLyrics(context: Context, key: String, title: String, first: Boolean = true) {
