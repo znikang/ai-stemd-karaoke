@@ -250,21 +250,38 @@ class SeparationService : Service() {
     private fun setVisible(on: Boolean) {
         visible = on
         Log.i("Karaoke", "app ${if (on) "shown" else "hidden"}; running=$current whisper=$inWhisper")
+        handler.removeCallbacks(stopAway)
         if (on) return
-        if (inWhisper) NativeBridge.whisperCancel()
+        // A short look at another app must not restart the work (SenseVoice needs ~half a
+        // minute a song): what is running gets STOP_AWAY_MS more, then it is stopped.
+        if (inWhisper) handler.postDelayed(stopAway, STOP_AWAY_MS)
         val dropped = synchronized(queue) { queue.filter { it.lyricsOnly }.also { queue.removeAll(it.toSet()) } }
         for (j in dropped) {
             queued.remove(j.key)
             SeparationStatus.sendLyrics(this, j.key, LYRICS_PAUSED)
             finishOne()
         }
-        // The cancel does not reliably stop whisper.cpp mid-pass (the reports showed it
-        // running on for minutes). With no separation left to do here, end this process:
-        // that stops it at once. The song's timing starts again when the app is back;
-        // WAVs a separation left uncompressed are compressed by the app at its next start.
-        if (inWhisper && queue.none { !it.lyricsOnly }) {
+    }
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var awayCancelled = false
+    private fun cancelledAway() = awayCancelled.also { awayCancelled = false }
+
+    /**
+     * Still away STOP_AWAY_MS after leaving, still listening: stop it. The cancel does not
+     * reliably stop whisper.cpp mid-pass (the reports showed it running on for minutes), so
+     * with no separation left to do here this process ends: that stops it at once. The
+     * song's timing starts again when the app is back; WAVs a separation left uncompressed
+     * are compressed by the app at its next start.
+     */
+    private val stopAway = Runnable {
+        if (visible || !inWhisper) return@Runnable
+        awayCancelled = true
+        NativeBridge.whisperCancel()
+        NativeBridge.senseVoiceCancel()
+        if (queue.none { !it.lyricsOnly }) {
             current?.let { SeparationStatus.sendLyrics(this, it, LYRICS_PAUSED) }
-            Log.i("Karaoke", "app hidden during Whisper: ending the separation process")
+            Log.i("Karaoke", "away ${STOP_AWAY_MS / 1000} s during Whisper: ending the separation process")
             android.os.Process.killProcess(android.os.Process.myPid())
         }
     }
@@ -399,10 +416,6 @@ class SeparationService : Service() {
             } finally {
                 vocals.done()
             }
-            if (!visible) {  // stopped: the app left the screen; again when it is back (not "tried")
-                SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
-                return
-            }
             Songs.whisperTriedMark(this, job.key).writeText("")
             // Which model, how long it listened, how much it matched: to compare them (歌詞 → 目前).
             val how = "${job.model.label}，聽 ${phone.lastListenSeconds.toInt()} 秒，對上 ${(phone.lastMatched * 100).toInt()}%"
@@ -417,7 +430,7 @@ class SeparationService : Service() {
             }
         } catch (e: Exception) {
             SeparationStatus.sendLyrics(this, job.key,
-                if (!visible) LYRICS_PAUSED else "歌詞失敗：${e.message ?: e.javaClass.simpleName}")
+                if (!visible && cancelledAway()) LYRICS_PAUSED else "歌詞失敗：${e.message ?: e.javaClass.simpleName}")
         } finally {
             inWhisper = false
             phone.release()
@@ -502,6 +515,8 @@ class SeparationService : Service() {
         const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
         /** Whisper waits for the app to be on screen again (it is not run in the background). */
         const val LYRICS_PAUSED = "回到 App 時再對歌詞時間"
+        /** How long lyrics work goes on after the app leaves the screen. */
+        private const val STOP_AWAY_MS = 120_000L
         const val LYRICS_STOPPED = "已停止對歌詞時間（可在曲庫 ⋯ 重新對時間）"
         private const val ACTION_HIDDEN = "hidden"
         private const val ACTION_SHOWN = "shown"
