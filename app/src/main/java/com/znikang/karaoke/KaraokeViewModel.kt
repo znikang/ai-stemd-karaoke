@@ -415,7 +415,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         if (idle && _queue.value.isEmpty()) play(key) else setQueue(_queue.value + key)
     }
 
-    private fun toast(msg: String) = Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String) =
+        Toast.makeText(getApplication(), msg, if (msg.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     /** 插播: to the top of the queue. */
     fun insertNext(key: String) = setQueue(listOf(key) + (_queue.value - key))
@@ -811,14 +812,21 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         run = MacRun(viewModelScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val dir = MacSeparation.stemDir(app, key).apply { deleteRecursively() }
+                val timing = MacSeparation.Timing()
+                timing.bytes("上傳", Songs.original(app, key).length())
                 mac.separate(Uri.fromFile(Songs.original(app, key)), title.replace('/', '／') + ".wav", dir, onJobId = { run.macId = it }) { stage, p ->
+                    timing.stage(stage)
                     SeparationStatus.set(key, SepState.Running(stage, p))
                 }
+                timing.bytes("下載", MacSeparation.stemBytes(app, key))
+                timing.mark("合成")
                 SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
                 val id = MacSeparation.finish(app, key, withOriginal = false)
                 macRuns.remove(key)
                 MacSeparation.active.remove(key)
-                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f))
+                val detail = "Mac：" + timing.summary()
+                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f, detail = detail))
+                withContext(Dispatchers.Main) { toast("$title 分好了 · $detail") }
                 refreshSongs()
                 fetchMacLyrics(key, id)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -862,10 +870,18 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val run = MacRun(viewModelScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 Songs.saveMeta(app, key, s.title)
-                mac.download(s.id, MacSeparation.stemDir(app, key)) { stage, p -> SeparationStatus.set(key, SepState.Running(stage, p)) }
+                val timing = MacSeparation.Timing()
+                mac.download(s.id, MacSeparation.stemDir(app, key)) { stage, p ->
+                    timing.stage(stage)
+                    SeparationStatus.set(key, SepState.Running(stage, p))
+                }
+                timing.bytes("下載", MacSeparation.stemBytes(app, key))
+                timing.mark("合成")
                 SeparationStatus.set(key, SepState.Running("合成伴奏", 1f))
                 MacSeparation.finish(app, key, withOriginal = true)
-                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f))
+                val detail = "Mac：" + timing.summary()
+                SeparationStatus.set(key, SepState.Done((SystemClock.elapsedRealtime() - started) / 1000f, detail = detail))
+                withContext(Dispatchers.Main) { toast("${s.title} 下載好了 · $detail") }
                 refreshSongs()
                 fetchMacLyrics(key, s.id)
             } catch (e: kotlinx.coroutines.CancellationException) {

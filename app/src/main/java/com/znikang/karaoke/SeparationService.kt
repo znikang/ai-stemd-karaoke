@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface SepState {
     data class Running(val stage: String, val progress: Float, val npu: Boolean = false) : SepState
-    data class Done(val seconds: Float, val npu: Boolean = false) : SepState
+    /** [detail]: where the time went (Mac: upload / separation / download, sizes and speeds). */
+    data class Done(val seconds: Float, val npu: Boolean = false, val detail: String = "") : SepState
     data class Failed(val message: String) : SepState
 }
 

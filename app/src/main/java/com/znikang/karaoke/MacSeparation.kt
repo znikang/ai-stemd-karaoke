@@ -15,6 +15,44 @@ object MacSeparation {
     /** Songs on their way through the Mac (main process): the separation watchdog leaves them alone. */
     val active: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /**
+     * Times the phases of one Mac job from MacClient's stage texts, for a line
+     * like 「上傳 42 MB 3 秒（14 MB/s）· Mac 分軌 85 秒 · 下載 254 MB 18 秒（14 MB/s）」.
+     */
+    class Timing {
+        private val start = LinkedHashMap<String, Long>()
+        private val bytes = HashMap<String, Long>()
+        private fun now() = android.os.SystemClock.elapsedRealtime()
+        fun stage(text: String) {
+            val phase = when {
+                text.startsWith("上傳") -> "上傳"
+                text.startsWith("Mac 排隊") -> "Mac 排隊"
+                text.startsWith("Mac 分軌") -> "Mac 分軌"
+                text.startsWith("下載") -> "下載"
+                else -> return
+            }
+            mark(phase)
+        }
+        fun mark(phase: String) { if (phase !in start) start[phase] = now() }
+        fun bytes(phase: String, n: Long) { bytes[phase] = n }
+        fun summary(): String {
+            val keys = start.keys.toList()
+            val end = now()
+            return keys.mapIndexed { i, k ->
+                val ms = (if (i + 1 < keys.size) start.getValue(keys[i + 1]) else end) - start.getValue(k)
+                val b = bytes[k]
+                if (b != null && b > 0) {
+                    val mb = b / 1e6
+                    "%s %.0f MB %.0f 秒（%.1f MB/s）".format(k, mb, ms / 1000.0, mb / (ms.coerceAtLeast(1) / 1000.0))
+                } else "%s %.0f 秒".format(k, ms / 1000.0)
+            }.joinToString(" · ")
+        }
+    }
+
+    /** Bytes of the stems downloaded into [stemDir]. */
+    fun stemBytes(c: Context, key: String): Long =
+        stemDir(c, key).listFiles { f -> f.name.endsWith(".wav") }?.sumOf { it.length() } ?: 0L
+
     /** Where MacClient downloads the stems of [key]. */
     fun stemDir(c: Context, key: String) = File(Songs.dir(c, key), "mac_stems")
 

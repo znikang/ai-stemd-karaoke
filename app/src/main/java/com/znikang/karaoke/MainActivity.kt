@@ -259,6 +259,7 @@ private fun StatusLine(s: KaraokeState, vm: KaraokeViewModel) {
             }
             is SepState.Done -> if (s.hasVocalStem) {
                 Text("人聲／伴奏已分好（${sep.seconds.toInt()} 秒${if (sep.npu) "，NPU" else ""}）", color = TextDim, fontSize = 13.sp)
+                if (sep.detail.isNotEmpty()) Text(sep.detail, color = TextDim, fontSize = 12.sp, maxLines = 2)
             }
             null -> {}
         }
