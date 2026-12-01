@@ -84,7 +84,7 @@ private fun LyricsSearch(vm: KaraokeViewModel, s: KaraokeState, onPicked: () -> 
         if (list != null && list.isEmpty()) Text("沒找到。試試只填歌名，或改成原文歌名。", color = TextDim, fontSize = 13.sp)
         if (list != null) {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(list, key = { it.id }) { h ->
+                items(list, key = { "${it.source}:${it.id}" }) { h ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -92,7 +92,7 @@ private fun LyricsSearch(vm: KaraokeViewModel, s: KaraokeState, onPicked: () -> 
                         Column(Modifier.weight(1f)) {
                             Text("${h.trackName} · ${h.artistName}", color = TextMain, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val len = fmt(h.durationSec) + if (s.duration > 0) "（這首 ${fmt(s.duration.toDouble())}）" else ""
-                            Text(len + if (h.synced != null) " · 有時間軸" else " · 純文字（分好人聲後對時間）",
+                            Text("${h.source} · " + len + if (h.synced != null) " · 有時間軸" else " · 純文字（分好人聲後對時間）",
                                 color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         FilledTonalButton(onClick = { vm.pickLyrics(h); onPicked() }) { Text("用這個") }
