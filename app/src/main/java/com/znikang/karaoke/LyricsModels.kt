@@ -157,7 +157,8 @@ private class SenseVoiceAsr(private val c: Context, private val model: LyricsMod
             if (handle == 0L) throw IOException("SenseVoice 模型載入失敗")
         }
         val lang = language?.takeIf { it in setOf("zh", "en", "ja", "ko", "yue") } ?: ""
-        return NativeBridge.senseVoiceTranscribeWav(handle, wav.path, lang) ?: throw IOException("SenseVoice 聽寫失敗")
+        val bytes = NativeBridge.senseVoiceTranscribeWav(handle, wav.path, lang) ?: throw IOException("SenseVoice 聽寫失敗")
+        return String(bytes, Charsets.UTF_8)
     }
 
     override fun release() {

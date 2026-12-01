@@ -70,6 +70,7 @@ object SeparationStatus {
     }
 
     fun sendLyrics(context: Context, key: String, msg: String) {
+        Log.i("Karaoke", "lyrics status $key: $msg")
         context.sendBroadcast(Intent(ACTION).setPackage(context.packageName).putExtra("key", key)
             .putExtra("type", "lyrics").putExtra("message", msg))
     }
@@ -531,6 +532,9 @@ class SeparationService : Service() {
 
         /** Main process: make the lyrics of a song that is separated already (or re-time them). */
         fun enqueueLyrics(context: Context, key: String, title: String, first: Boolean = true) {
+            // Who asked (karaoke-log.txt): the caller's method names.
+            val by = Throwable().stackTrace.drop(1).take(3).joinToString(" < ") { it.methodName.substringBefore('$') }
+            Log.i("Karaoke", "enqueue lyrics $key by $by")
             SeparationStatus.setLyrics(key, LYRICS_WAITING)
             ContextCompat.startForegroundService(
                 context,

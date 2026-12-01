@@ -64,7 +64,8 @@ object NativeBridge {
     external fun senseVoiceInit(modelPath: String, tokensPath: String, threads: Int): Long
     external fun senseVoiceFree(handle: Long)
     external fun senseVoiceCancel()
-    external fun senseVoiceTranscribeWav(handle: Long, wavPath: String, language: String?): String?
+    /** UTF-8 JSON bytes (see whisperTranscribeWav), null on failure. */
+    external fun senseVoiceTranscribeWav(handle: Long, wavPath: String, language: String?): ByteArray?
 
     /** Stops a whisperTranscribeWav running on another thread, or the next one (it returns null), until reset. */
     external fun whisperCancel()

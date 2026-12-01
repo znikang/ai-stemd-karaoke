@@ -41,7 +41,8 @@ FN(void, senseVoiceFree)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<sv
 FN(void, senseVoiceCancel)(JNIEnv*, jobject) { gAbort.store(true); }
 
 // A WAV (any rate / channels) -> JSON like whisperTranscribeWav, or null on failure.
-FN(jstring, senseVoiceTranscribeWav)(JNIEnv* env, jobject, jlong h, jstring jwav, jstring jlang) {
+// UTF-8 bytes (not NewStringUTF: its "modified UTF-8" aborts on 4-byte characters).
+FN(jbyteArray, senseVoiceTranscribeWav)(JNIEnv* env, jobject, jlong h, jstring jwav, jstring jlang) {
     auto* m = reinterpret_cast<sv::Model*>(h);
     if (!m) return nullptr;
     stemdj::AudioBuffer buf;
@@ -57,7 +58,9 @@ FN(jstring, senseVoiceTranscribeWav)(JNIEnv* env, jobject, jlong h, jstring jwav
     try {
         const std::string json = m->transcribe(pcm.data(), pcm.size(), jstr(env, jlang), &gAbort);
         if (gAbort.load()) return nullptr;
-        return env->NewStringUTF(json.c_str());
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(json.size()));
+        if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(json.size()), reinterpret_cast<const jbyte*>(json.data()));
+        return out;
     } catch (const std::exception&) {
         return nullptr;
     }

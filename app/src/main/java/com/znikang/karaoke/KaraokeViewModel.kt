@@ -75,6 +75,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     /** The song whose paused lyrics work was queued again (once, not on every status). */
     private var lastPausedRequeue: String? = null
     private var wasVisible = true
+    /** Songs whose timing was started by itself in this run: once each (never in a loop). */
+    private val autoLyrics = java.util.Collections.synchronizedSet(HashSet<String>())
     /** Song position as last polled, when (nanoTime), and how fast it moves: the mic frames' song time. */
     @Volatile private var posAt = 0f
     @Volatile private var posNanos = 0L
@@ -569,7 +571,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             // Lyrics work still waiting or running for this song (finished or empty = none).
             val pending = SeparationStatus.lyrics.value[key]?.takeIf { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
             // Not word-timed yet (none, or LRCLIB's lines only): Whisper on the vocals, once.
-            if ((l == null || !l.hasWords) && !none && !tried && pending == null && App.visible && Songs.isSeparated(app, key)) {
+            if ((l == null || !l.hasWords) && !none && !tried && pending == null && App.visible &&
+                autoLyrics.add(key) && Songs.isSeparated(app, key)) {
                 SeparationService.enqueueLyrics(app, key, _state.value.title)
             }
         }
