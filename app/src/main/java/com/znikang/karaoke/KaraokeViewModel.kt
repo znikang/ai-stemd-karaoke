@@ -409,15 +409,9 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
      * Whisper checks it against the vocals later (a wrong song is replaced).
      */
     private fun findLyrics(t: SongTags): LrcLib.Hit? {
-        val queries = listOf(TitleCleaner.query(t), t.title).distinct().filter { it.isNotBlank() }
-        runCatching { LrcLib.find(t) }.getOrNull()?.let { return it }
-        for (q in queries) {
-            runCatching { LrcLib.rank(LrcLib.search(q), t.durationSec).firstOrNull() }.getOrNull()?.let { return it }
-        }
-        // Nothing on LRCLIB: Kugou (strong on Chinese / Japanese songs).
-        runCatching { Kugou.find(t) }.getOrNull()?.let { return it }
-        for (q in queries) {
-            runCatching { Kugou.search(q, t.durationSec, 1).firstOrNull() }.getOrNull()?.let { return it }
+        LrcLib.find(t)?.let { return it }
+        for (q in listOf(TitleCleaner.query(t), t.title).distinct().filter { it.isNotBlank() }) {
+            LrcLib.rank(LrcLib.search(q), t.durationSec).firstOrNull()?.let { return it }
         }
         return null
     }
@@ -572,16 +566,14 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         return lyricsStore.loadTags(key) ?: SongTags(_state.value.title, "", "", _state.value.duration.toDouble())
     }
 
-    /** 手動搜尋 on LRCLIB (closest length first), then Kugou's. Blocking network: call from a coroutine. */
+    /** 手動搜尋 on LRCLIB, closest length first. Blocking network: call from a coroutine. */
     suspend fun searchLyrics(title: String, artist: String): List<LrcLib.Hit> = withContext(Dispatchers.IO) {
         val dur = _state.value.duration.toDouble()
-        val q = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         val hits = runCatching {
             val a = if (artist.isNotBlank()) LrcLib.search(title, artist) else emptyList()
-            a + LrcLib.search(q)
+            a + LrcLib.search(listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "))
         }.getOrDefault(emptyList())
-        val kugou = runCatching { Kugou.search(q, dur, 4) }.getOrDefault(emptyList())
-        LrcLib.rank(hits.distinctBy { it.id }, dur) + kugou
+        LrcLib.rank(hits.distinctBy { it.id }, dur)
     }
 
     /** Use [hit] for the song being sung; Whisper times it to these vocals (when separated). */
