@@ -127,6 +127,7 @@ class SeparationService : Service() {
     private val queued = ConcurrentHashMap.newKeySet<String>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var current: String? = null
+    @Volatile private var inWhisper = false
     @Volatile private var currentTitle = ""
     @Volatile private var currentLyrics = false
     @Volatile private var lastStartId = 0
@@ -152,6 +153,12 @@ class SeparationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
+        if (intent?.action == ACTION_HIDDEN || intent?.action == ACTION_SHOWN) {
+            setVisible(intent.action == ACTION_SHOWN)
+            if (pending.get() == 0) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (intent?.hasExtra(EXTRA_VISIBLE) == true) visible = intent.getBooleanExtra(EXTRA_VISIBLE, true)
         if (intent?.action == ACTION_CANCEL) {
             val key = intent.getStringExtra(EXTRA_KEY)
             if (key != null && key != current && key in queued) {
@@ -225,6 +232,24 @@ class SeparationService : Service() {
     /** Waiting separations: what they wait for now. */
     private fun announceWaiting() {
         for (j in queue) if (!j.lyricsOnly) SeparationStatus.send(this, j.key, SepState.Running(waitingStage(), 0f))
+    }
+
+    /**
+     * The app came on / left the screen. Leaving: a running Whisper is stopped and
+     * waiting lyrics work is set aside (LYRICS_PAUSED); the main process queues it
+     * again when the app is back. Separations go on.
+     */
+    private fun setVisible(on: Boolean) {
+        visible = on
+        Log.i("Karaoke", "app ${if (on) "shown" else "hidden"}; running=$current whisper=$inWhisper")
+        if (on) return
+        if (inWhisper) NativeBridge.whisperCancel()
+        val dropped = synchronized(queue) { queue.filter { it.lyricsOnly }.also { queue.removeAll(it.toSet()) } }
+        for (j in dropped) {
+            queued.remove(j.key)
+            SeparationStatus.sendLyrics(this, j.key, LYRICS_PAUSED)
+            finishOne()
+        }
     }
 
     private fun run(job: Job) {
@@ -315,6 +340,12 @@ class SeparationService : Service() {
             SeparationStatus.sendLyrics(this, job.key, SeparationStatus.LYRICS_DONE)
             return
         }
+        // Whisper keeps the CPU busy for minutes: only while the app is on screen.
+        if (!visible) {
+            SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
+            return
+        }
+        inWhisper = true
         val phone = PhoneLyrics(this)
         try {
             // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
@@ -329,6 +360,10 @@ class SeparationService : Service() {
             } finally {
                 vocals.done()
             }
+            if (!visible) {  // stopped: the app left the screen; again when it is back (not "tried")
+                SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
+                return
+            }
             Songs.whisperTriedMark(this, job.key).writeText("")
             if (l != null) {
                 store.save(job.key, l)
@@ -339,8 +374,10 @@ class SeparationService : Service() {
                 SeparationStatus.sendLyrics(this, job.key, if (have != null) SeparationStatus.LYRICS_DONE else NO_LYRICS)
             }
         } catch (e: Exception) {
-            SeparationStatus.sendLyrics(this, job.key, "歌詞失敗：${e.message ?: e.javaClass.simpleName}")
+            SeparationStatus.sendLyrics(this, job.key,
+                if (!visible) LYRICS_PAUSED else "歌詞失敗：${e.message ?: e.javaClass.simpleName}")
         } finally {
+            inWhisper = false
             phone.release()
         }
     }
@@ -420,10 +457,34 @@ class SeparationService : Service() {
         const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
         const val LYRICS_WAITING = "排隊抓歌詞（正在分離的那首做完就輪到）"
         const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
+        /** Whisper waits for the app to be on screen again (it is not run in the background). */
+        const val LYRICS_PAUSED = "回到 App 時再對歌詞時間"
+        private const val ACTION_HIDDEN = "hidden"
+        private const val ACTION_SHOWN = "shown"
+        private const val EXTRA_VISIBLE = "visible"
+
+        /** Separation process: whether the app is on screen (Whisper runs only then). */
+        @Volatile private var visible = true
+
+        /**
+         * Main process, from the screen's onStart / onStop. Leaving: the separation
+         * process stops Whisper (only told when there is work there). Back: lyrics
+         * work set aside goes back in the queue.
+         */
+        fun appVisible(context: Context, on: Boolean) {
+            val lyricsBusy = SeparationStatus.lyrics.value.any { (_, v) -> !lyricsFinished(v) }
+            val separating = SeparationStatus.states.value.any { (k, v) -> v is SepState.Running && k !in MacSeparation.active }
+            if (lyricsBusy || separating) runCatching {
+                context.startService(Intent(context, SeparationService::class.java).setAction(if (on) ACTION_SHOWN else ACTION_HIDDEN))
+            }
+            if (on) for ((k, v) in SeparationStatus.lyrics.value) {
+                if (v == LYRICS_PAUSED) enqueueLyrics(context, k, SeparationStatus.titles[k] ?: k)
+            }
+        }
 
         /** A lyrics status that is not going to change by itself. */
         fun lyricsFinished(msg: String) =
-            msg == SeparationStatus.LYRICS_DONE || msg == NO_LYRICS || msg == LYRICS_BROKEN || msg.startsWith("歌詞失敗")
+            msg == SeparationStatus.LYRICS_DONE || msg == NO_LYRICS || msg == LYRICS_BROKEN || msg == LYRICS_PAUSED || msg.startsWith("歌詞失敗")
 
         /** Main process: make the lyrics of a song that is separated already (or re-time them). */
         fun enqueueLyrics(context: Context, key: String, title: String, first: Boolean = true) {
@@ -431,7 +492,7 @@ class SeparationService : Service() {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_LYRICS_ONLY, true).putExtra(EXTRA_FIRST, first),
+                    .putExtra(EXTRA_LYRICS_ONLY, true).putExtra(EXTRA_FIRST, first).putExtra(EXTRA_VISIBLE, App.visible),
             )
         }
 
@@ -445,7 +506,8 @@ class SeparationService : Service() {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, SeparationService::class.java).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_NPU, Settings.separationConfig(context)).putExtra(EXTRA_FIRST, first),
+                    .putExtra(EXTRA_NPU, Settings.separationConfig(context)).putExtra(EXTRA_FIRST, first)
+                    .putExtra(EXTRA_VISIBLE, App.visible),
             )
         }
 

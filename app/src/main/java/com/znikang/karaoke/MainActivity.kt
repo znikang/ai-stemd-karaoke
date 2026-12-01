@@ -83,10 +83,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         App.visible = true
+        SeparationService.appVisible(this, true)
     }
 
     override fun onStop() {
         App.visible = false
+        SeparationService.appVisible(this, false)
         super.onStop()
     }
 }

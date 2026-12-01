@@ -72,6 +72,9 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
 
     // 音準評分 (declared before init: the poll loop starts there)
     @Volatile private var scorer: PitchScorer? = null
+    /** The song whose paused lyrics work was queued again (once, not on every status). */
+    private var lastPausedRequeue: String? = null
+    private var wasVisible = true
     /** Song position as last polled, when (nanoTime), and how fast it moves: the mic frames' song time. */
     @Volatile private var posAt = 0f
     @Volatile private var posNanos = 0L
@@ -316,6 +319,11 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 val key = songKey ?: return@collect
                 val msg = all[key] ?: return@collect
                 if (msg == SeparationStatus.LYRICS_DONE) loadLyrics(key) else _state.update { it.copy(lyricsStatus = msg) }
+                // Set aside while the app was away but it is back already: queue it again.
+                if (msg == SeparationService.LYRICS_PAUSED && App.visible && lastPausedRequeue != key) {
+                    lastPausedRequeue = key
+                    SeparationService.enqueueLyrics(getApplication(), key, _state.value.title)
+                } else if (msg != SeparationService.LYRICS_PAUSED && lastPausedRequeue == key) lastPausedRequeue = null
             }
         }
         // Separation of the current song: progress, and switch to 伴奏 + 人聲 when it is done.
@@ -561,7 +569,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             // Lyrics work still waiting or running for this song (finished or empty = none).
             val pending = SeparationStatus.lyrics.value[key]?.takeIf { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
             // Not word-timed yet (none, or LRCLIB's lines only): Whisper on the vocals, once.
-            if ((l == null || !l.hasWords) && !none && !tried && pending == null && Songs.isSeparated(app, key)) {
+            if ((l == null || !l.hasWords) && !none && !tried && pending == null && App.visible && Songs.isSeparated(app, key)) {
                 SeparationService.enqueueLyrics(app, key, _state.value.title)
             }
         }
@@ -1092,6 +1100,9 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun pollScoring() {
         val st = _state.value
+        // Back on screen: the current song's Whisper timing, if it was skipped while away.
+        if (App.visible && !wasVisible) songKey?.let { loadLyrics(it) }
+        wasVisible = App.visible
         posAt = st.position
         posNanos = System.nanoTime()
         posRate = if (st.playing) st.tempo else 0f
