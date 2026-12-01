@@ -52,6 +52,7 @@ data class KaraokeState(
     val music: MusicMap? = null,     // beats, stem levels, sections of this song
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
     val scoring: Boolean = false,    // 音準評分 on (設定)
+    val latencyMs: Int = 0,          // speaker / Bluetooth delay, taken off `position` (0 = unknown)
     val pitch: ShortArray? = null,   // the original singer's pitch per 20 ms (RefPitch)
     val score: ScoreView? = null,    // the score so far and the singer's pitch, while scoring
     val scoreResult: ScoreResult? = null,  // shown for a few seconds when a song ends
@@ -261,7 +262,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Engine state for the UI, and freeing tracks the audio thread let go of.
         viewModelScope.launch {
-            val v = FloatArray(5)
+            val v = FloatArray(6)
             var tick = 0
             var pausedSince = 0L
             while (isActive) {
@@ -269,7 +270,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 if (v[4] > 0.5f) {
                     val wasPlaying = _state.value.playing
                     _state.update {
-                        it.copy(position = v[0], duration = v[1], playing = v[2] > 0.5f, level = v[3].coerceIn(0f, 1f))
+                        it.copy(position = v[0], duration = v[1], playing = v[2] > 0.5f, level = v[3].coerceIn(0f, 1f),
+                            latencyMs = (v[5] * 1000).toInt())
                     }
                     if (wasPlaying != _state.value.playing) {
                         publishSession()

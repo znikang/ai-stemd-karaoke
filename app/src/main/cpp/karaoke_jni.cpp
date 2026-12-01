@@ -215,9 +215,15 @@ FN(void, setMasterGain)(JNIEnv*, jobject, jlong h, jfloat g) { N(h)->player.engi
 // out = [positionSec, durationSec, playing (0/1), peak, loaded (0/1)]
 FN(void, getState)(JNIEnv* env, jobject, jlong h, jfloatArray out) {
     Deck& d = D(h);
-    const jfloat v[5] = {static_cast<jfloat>(d.positionSeconds()), static_cast<jfloat>(d.durationSeconds()),
-                         d.isPlaying() ? 1.0f : 0.0f, d.peak(), d.isLoaded() ? 1.0f : 0.0f};
-    env->SetFloatArrayRegion(out, 0, std::min<jsize>(5, env->GetArrayLength(out)), v);
+    // The position people hear: what was rendered minus the output latency
+    // (Bluetooth speakers are 0.15-0.3 s behind), so lyrics and scoring follow the sound.
+    const double latency = N(h)->player.outputLatency();
+    double pos = d.positionSeconds();
+    if (d.isPlaying()) pos = std::max(0.0, pos - latency);
+    const jfloat v[6] = {static_cast<jfloat>(pos), static_cast<jfloat>(d.durationSeconds()),
+                         d.isPlaying() ? 1.0f : 0.0f, d.peak(), d.isLoaded() ? 1.0f : 0.0f,
+                         static_cast<jfloat>(latency)};
+    env->SetFloatArrayRegion(out, 0, std::min<jsize>(6, env->GetArrayLength(out)), v);
 }
 
 // ------------------------------------------------------------------ separation

@@ -124,6 +124,8 @@ private fun LyricsTiming(vm: KaraokeViewModel, s: KaraokeState) {
         }
         Text("點一行跳到那裡；長按一行 = 這行從現在開始（可以標好幾行，中間自動拉伸）。",
             color = TextDim, fontSize = 12.sp)
+        Text(if (s.latencyMs > 0) "喇叭延遲 ${s.latencyMs} ms：已自動補償" else "喇叭延遲：播放中才量得到",
+            color = TextDim, fontSize = 12.sp)
         val pinned = l.anchors.map { it.first }.toSet()
         LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
             itemsIndexed(l.synced) { i, line ->

@@ -36,7 +36,7 @@ object NativeBridge {
     /** 速度 (1 = normal), key unchanged. */
     external fun setTempo(handle: Long, rate: Float)
 
-    /** out = [positionSec, durationSec, playing, peak, loaded] */
+    /** out = [positionSec (as heard: output latency taken off), durationSec, playing, peak, loaded, latencySec] */
     external fun getState(handle: Long, out: FloatArray)
 
     // --- separation (blocking: background thread; runs in the :separation process) ---
