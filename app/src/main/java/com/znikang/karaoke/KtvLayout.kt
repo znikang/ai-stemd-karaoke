@@ -37,7 +37,7 @@ object KtvLayout {
      */
     fun lineEnd(l: SongLyrics, i: Int, vocal: BooleanArray? = null): Long {
         val ws = l.wordsOf(i)
-        if (ws.isNotEmpty()) return ws.last().timeMs + ws.last().durMs
+        if (ws.isNotEmpty() && !(vocal != null && vocal.isNotEmpty() && estimated(ws))) return ws.last().timeMs + ws.last().durMs
         val start = l.timeOf(i)
         val chars = l.synced[i].text.codePointCount(0, l.synced[i].text.length)
         val next = if (i + 1 < l.synced.size) l.timeOf(i + 1) else start + chars * 400L
@@ -54,7 +54,23 @@ object KtvLayout {
     }
 
     /**
-     * Line [i] without word timing, swept as it is sung: the colour moves on only
+     * Word timing that was not heard but filled in by the aligner: every word the
+     * same length, one right after the other (a line Whisper did not match gets
+     * its characters spread at a fixed pace, which can run far ahead of the
+     * singing). Such a line is better swept by the vocals.
+     */
+    fun estimated(ws: List<LyricWord>): Boolean {
+        if (ws.size < 4) return false
+        val d0 = ws[0].durMs
+        for (k in 0 until ws.size - 1) {
+            if (kotlin.math.abs(ws[k].durMs - d0) > 2) return false
+            if (kotlin.math.abs(ws[k + 1].timeMs - ws[k].timeMs - ws[k].durMs) > 2) return false
+        }
+        return true
+    }
+
+    /**
+     * Line [i] without (heard) word timing, swept as it is sung: the colour moves on only
      * while the vocals are heard (a breath or a held note waits) and is through
      * when the singing of the line ends — instead of an even sweep at a guessed
      * speed. Null when hardly any singing is heard there (then the plain sweep).
@@ -92,7 +108,8 @@ object KtvLayout {
         val cur = l.lineAt(nowMs)
         if (cur == n - 1 && nowMs > lineEnd(l, cur, vocal) + 3000) return KtvFrame()  // the song is sung: clear
         fun sung(i: Int): List<Pair<String, Float>> =
-            (if (vocal != null && vocal.isNotEmpty() && l.wordsOf(i).isEmpty()) pacedPieces(l, i, nowMs, vocal) else null)
+            (if (vocal != null && vocal.isNotEmpty() && l.wordsOf(i).let { it.isEmpty() || estimated(it) })
+                pacedPieces(l, i, nowMs, vocal) else null)
                 ?: l.sungPieces(i, nowMs)
         fun line(i: Int, sung: Boolean) =
             if (i in 0 until n) KtvLine(i, if (sung) sung(i) else l.sungPieces(i, Long.MIN_VALUE / 4)) else null
