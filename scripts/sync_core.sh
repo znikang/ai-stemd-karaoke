@@ -21,7 +21,8 @@ sed 's/Java_com_example_stemdj_NativeBridge_/Java_com_znikang_karaoke_NativeBrid
 KT=app/src/main/java/com/znikang/karaoke
 # Lyrics: LRCLIB, LRC parsing, Whisper alignment (lyrics.json lives in files/songs/<key>).
 # MacClient: StemDJ for Mac (pairing, its library, upload -> separate -> download).
-for f in AudioDecoder Lyrics LyricsAligner PhoneLyrics MacClient; do
+# AacFile: WAV -> AAC .m4a (songs are kept compressed).
+for f in AudioDecoder Lyrics LyricsAligner PhoneLyrics MacClient AacFile; do
   sed -e 's/^package com.example.stemdj$/package com.znikang.karaoke/' \
       -e 's/File(context.filesDir, "stems")/File(context.filesDir, "songs")/' \
       "$SRC/app/src/main/java/com/example/stemdj/$f.kt" > "$KT/$f.kt"

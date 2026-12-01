@@ -6,7 +6,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Songs separated by StemDJ for Mac (MacClient): what it sends — two MP3s
+ * Songs separated by StemDJ for Mac (MacClient): what it sends — two AAC files
  * (instrumental, vocals), or six WAV stems from an older Mac — becomes the
  * same files a phone separation makes, vocals.wav and instrumental.wav, so the
  * rest of the app can't tell the difference.
@@ -51,14 +51,14 @@ object MacSeparation {
 
     /** Bytes of the stems downloaded into [stemDir]. */
     fun stemBytes(c: Context, key: String): Long =
-        stemDir(c, key).listFiles { f -> f.name.endsWith(".wav") || f.name.endsWith(".mp3") }?.sumOf { it.length() } ?: 0L
+        stemDir(c, key).listFiles { f -> f.name.endsWith(".wav") || f.name.endsWith(".m4a") }?.sumOf { it.length() } ?: 0L
 
     /** Where MacClient downloads the stems of [key]. */
     fun stemDir(c: Context, key: String) = File(Songs.dir(c, key), "mac_stems")
 
     /**
-     * What the Mac sent in [stemDir] -> the song's instrumental.mp3 and
-     * vocals.mp3: its two MP3s as they are, or (an older Mac) its six WAV stems
+     * What the Mac sent in [stemDir] -> the song's instrumental.m4a and
+     * vocals.m4a: its two AAC files as they are, or (an older Mac) its six WAV stems
      * with every one but the vocals mixed, then encoded. The music map and the
      * singing activity are worked out from the WAVs on the way; the download is
      * deleted. Returns the Mac's job id (for its lyrics). Blocking: Dispatchers.IO.
@@ -66,14 +66,13 @@ object MacSeparation {
     fun finish(c: Context, key: String): String {
         val dir = stemDir(c, key)
         val id = File(dir, "mac_id").takeIf { it.isFile }?.readText()?.trim().orEmpty()
-        val instMp3 = File(dir, "instrumental.mp3")
-        val vocMp3 = File(dir, "vocals.mp3")
-        if (instMp3.isFile && vocMp3.isFile) {
+        val instAac = File(dir, "instrumental.m4a")
+        val vocAac = File(dir, "vocals.m4a")
+        if (instAac.isFile && vocAac.isFile) {
             fun keep(from: File, to: File) { if (!from.renameTo(to)) { from.copyTo(to, overwrite = true); from.delete() } }
-            keep(instMp3, Songs.instrumentalMp3(c, key))
-            keep(vocMp3, Songs.vocalsMp3(c, key))
-            Songs.instrumental(c, key).delete()
-            Songs.vocals(c, key).delete()
+            for (n in listOf("instrumental", "vocals")) for (e in listOf("m4a", "mp3", "wav")) File(Songs.dir(c, key), "$n.$e").delete()
+            keep(instAac, File(Songs.dir(c, key), "instrumental.m4a"))
+            keep(vocAac, File(Songs.dir(c, key), "vocals.m4a"))
         } else {
             val stems = dir.listFiles { f -> f.isFile && f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
             val vocals = stems.firstOrNull { it.name == "vocals.wav" } ?: throw IOException("Mac 沒有給人聲軌")
@@ -99,7 +98,7 @@ object MacSeparation {
         } finally {
             i?.done(); v?.done()
         }
-        Songs.compress(c, key)  // the WAVs of an older Mac's stems -> MP3 (nothing to do for MP3s)
+        Songs.compress(c, key)  // the WAVs of an older Mac's stems -> AAC (nothing to do otherwise)
         return id
     }
 }

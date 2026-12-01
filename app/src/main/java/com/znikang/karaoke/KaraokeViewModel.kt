@@ -172,8 +172,8 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Songs from before MP3 storage (or left over by an interrupted separation):
-     * their WAVs encoded to MP3 and deleted, one at a time in the background,
+     * Songs from before compressed storage (or left over by an interrupted separation):
+     * their WAVs encoded to AAC and deleted, one at a time in the background,
      * skipping songs being worked on.
      */
     private fun compressOldSongs() {
@@ -194,7 +194,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (done > 0) {
                 refreshSongs()
-                withContext(Dispatchers.Main) { toast("已把 $done 首歌轉成 MP3 存（省空間）") }
+                withContext(Dispatchers.Main) { toast("已把 $done 首歌轉成 AAC 存（省空間）") }
             }
         }
     }
@@ -648,10 +648,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val wasPlaying = if (keepPlace) _state.value.playing else true
         val vocalsOn = keepPlace  // a song that is ready from the start begins as 伴唱
         viewModelScope.launch {
-            // Both stems decoded for this load (MP3 -> WAV in the cache), then the WAVs go.
+            // Both stems decoded for this load (AAC -> WAV in the cache), then the WAVs go.
             val (err, wavs) = withContext(Dispatchers.IO) {
                 var last: String? = null
-                for (attempt in 0..1) {  // a just-separated WAV may be encoded to MP3 meanwhile: once more
+                for (attempt in 0..1) {  // a just-separated WAV may be encoded to AAC meanwhile: once more
                     val i = try { Songs.wav(app, key, Songs.Part.INSTRUMENTAL) } catch (e: Exception) { last = e.message; null }
                     val v = try { Songs.wav(app, key, Songs.Part.VOCALS) } catch (e: Exception) { last = e.message; null }
                     if (i != null && v != null) {
@@ -1006,7 +1006,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The song as added, kept compressed as source.<ext>: an MP3 / M4A / OGG…
-     * copied as it is (after checking it decodes); a WAV / FLAC / AIFF encoded to MP3.
+     * copied as it is (after checking it decodes); a WAV / FLAC / AIFF encoded to AAC.
      */
     private fun keepSource(uri: Uri, key: String, fileName: String) {
         val app = getApplication<Application>()
@@ -1017,7 +1017,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             // Decoding it once tells whether this phone can play it at all.
             AudioDecoder.decodeToWav(app, uri, tmpWav)
             if (ext in setOf("wav", "wave", "flac", "aif", "aiff", "aifc")) {
-                NativeBridge.encodeMp3(tmpWav.path, File(dir, "source.mp3").path, Songs.KBPS)?.let { error(it) }
+                AacFile.encodeWav(tmpWav, File(dir, "source.m4a"), Songs.BITRATE)
             } else {
                 val part = File(dir, "source.$ext.part")
                 (app.contentResolver.openInputStream(uri) ?: error("打不開檔案")).use { input ->

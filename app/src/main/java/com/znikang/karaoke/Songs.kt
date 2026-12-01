@@ -9,10 +9,10 @@ import java.io.FileNotFoundException
 data class Song(val key: String, val title: String, val added: Long, val separated: Boolean, val lyrics: Int = Songs.LYRICS_NONE)
 
 /**
- * Where things live on disk — compressed only (MP3, or the file as it was added):
- *   files/songs/<key>/source.<ext>      the song as added (an MP3 as it is; a WAV / FLAC encoded to source.mp3)
- *   files/songs/<key>/instrumental.mp3  伴奏
- *   files/songs/<key>/vocals.mp3        人聲
+ * Where things live on disk — compressed only (AAC, or the file as it was added):
+ *   files/songs/<key>/source.<ext>      the song as added (an MP3 / M4A as it is; a WAV / FLAC encoded to source.m4a)
+ *   files/songs/<key>/instrumental.m4a  伴奏 (AAC 256 kbps)
+ *   files/songs/<key>/vocals.m4a        人聲
  *   files/songs/<key>/meta.json         title, when it was added
  *   files/models/htdemucs*              the model, copied out of the APK once
  * WAVs exist only for a moment: decoded into cache/wav to be read (see [wav]),
@@ -32,13 +32,15 @@ object Songs {
     fun original(c: Context, key: String) = File(dir(c, key), "original.wav")
     fun instrumental(c: Context, key: String) = File(dir(c, key), "instrumental.wav")
     fun vocals(c: Context, key: String) = File(dir(c, key), "vocals.wav")
-    /** What is kept. */
-    fun instrumentalMp3(c: Context, key: String) = File(dir(c, key), "instrumental.mp3")
-    fun vocalsMp3(c: Context, key: String) = File(dir(c, key), "vocals.mp3")
+    /** What is kept: AAC (.m4a); an .mp3 from an earlier build is read too. */
+    private fun kept(c: Context, key: String, name: String): File =
+        listOf("m4a", "mp3").map { File(dir(c, key), "$name.$it") }.firstOrNull { it.isFile } ?: File(dir(c, key), "$name.m4a")
+    fun instrumentalKept(c: Context, key: String) = kept(c, key, "instrumental")
+    fun vocalsKept(c: Context, key: String) = kept(c, key, "vocals")
     fun source(c: Context, key: String): File? =
         dir(c, key).listFiles { f -> f.isFile && f.name.startsWith("source.") && !f.name.endsWith(".part") }?.firstOrNull()
 
-    const val KBPS = 256
+    const val BITRATE = 256_000
 
     /** A part of a song as a WAV to read now; [done] deletes it if it was decoded just for this. */
     class Wav(val file: File, private val temp: Boolean) {
@@ -84,28 +86,28 @@ object Songs {
             }
             Part.INSTRUMENTAL -> {
                 instrumental(c, key).takeIf { it.length() > 44 }?.let { return Wav(it, false) }
-                return instrumentalMp3(c, key).takeIf { it.isFile }?.let { decode(c, it, key, part) }
+                return instrumentalKept(c, key).takeIf { it.isFile }?.let { decode(c, it, key, part) }
             }
             Part.VOCALS -> {
                 vocals(c, key).takeIf { it.length() > 44 }?.let { return Wav(it, false) }
-                return vocalsMp3(c, key).takeIf { it.isFile }?.let { decode(c, it, key, part) }
+                return vocalsKept(c, key).takeIf { it.isFile }?.let { decode(c, it, key, part) }
             }
         }
     }
 
     /**
-     * Every WAV of [key] encoded to MP3 and deleted (instrumental, vocals;
-     * an older version's original.wav -> source.mp3). Blocking, seconds per file.
+     * Every WAV of [key] encoded to AAC (.m4a) and deleted (instrumental, vocals;
+     * an older version's original.wav -> source.m4a). Blocking, seconds per file.
      */
     fun compress(c: Context, key: String) {
-        fun enc(wav: File, mp3: File) {
+        fun enc(wav: File, out: File) {
             if (wav.length() <= 44) return
-            NativeBridge.encodeMp3(wav.path, mp3.path, KBPS)?.let { error(it) }
+            AacFile.encodeWav(wav, out, BITRATE)
             wav.delete()
         }
-        enc(instrumental(c, key), instrumentalMp3(c, key))
-        enc(vocals(c, key), vocalsMp3(c, key))
-        if (source(c, key) == null) enc(original(c, key), File(dir(c, key), "source.mp3")) else original(c, key).delete()
+        enc(instrumental(c, key), File(dir(c, key), "instrumental.m4a"))
+        enc(vocals(c, key), File(dir(c, key), "vocals.m4a"))
+        if (source(c, key) == null) enc(original(c, key), File(dir(c, key), "source.m4a")) else original(c, key).delete()
     }
 
     /** WAVs decoded for reading that were left behind (a crash): gone after an hour. */
@@ -165,8 +167,8 @@ object Songs {
     }
 
     fun isSeparated(c: Context, key: String) =
-        (instrumentalMp3(c, key).isFile || instrumental(c, key).length() > 44) &&
-            (vocalsMp3(c, key).isFile || vocals(c, key).length() > 44)
+        (instrumentalKept(c, key).isFile || instrumental(c, key).length() > 44) &&
+            (vocalsKept(c, key).isFile || vocals(c, key).length() > 44)
 
     /** htdemucs parts manifest + parts, copied from assets on first use (or when changed). Blocking. */
     fun ensureModel(c: Context): File {
