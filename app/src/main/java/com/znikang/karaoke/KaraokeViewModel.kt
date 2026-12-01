@@ -475,6 +475,13 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         if (idle && _queue.value.isEmpty()) play(key) else setQueue(_queue.value + key)
     }
 
+    /** 設定 → 診斷報告: Download/karaoke-log.txt now (CPU per thread, how processes ended, log). */
+    fun exportDiagnostics() {
+        Diagnostics.writeReport(getApplication()) { ok ->
+            viewModelScope.launch { toast(if (ok) "已存到「下載」資料夾：karaoke-log.txt" else "診斷報告存不了") }
+        }
+    }
+
     private fun toast(msg: String) =
         Toast.makeText(getApplication(), msg, if (msg.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 

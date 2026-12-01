@@ -73,6 +73,14 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             ScoringSettings(vm)
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("診斷報告", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("耗電、卡住時按一下，存到「下載」資料夾的 karaoke-log.txt，傳給開發者。", color = TextDim, fontSize = 13.sp)
+                }
+                TextButton(onClick = vm::exportDiagnostics) { Text("存報告") }
+            }
+            HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             Text("分離人聲：NPU 加速", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
                 "用手機的 NPU 分離人聲，點歌後能更快唱伴唱。第一次要先測試（約 5～20 分鐘，"

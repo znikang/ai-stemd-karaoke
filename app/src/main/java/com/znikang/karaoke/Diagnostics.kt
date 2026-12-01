@@ -36,10 +36,41 @@ object Diagnostics {
         }
     }
 
-    /** Writes the report in the background (main process, each start). */
-    fun writeReport(app: Application) {
-        if (Build.VERSION.SDK_INT < 29) return
-        Thread({ runCatching { save(app, report(app)) }.onFailure { Log.w("Karaoke", "diagnostics", it) } }, "Diagnostics").start()
+    /** Writes the report in the background (main process, each start; 設定 → 診斷報告). [done]: on that thread. */
+    fun writeReport(app: Application, done: ((Boolean) -> Unit)? = null) {
+        if (Build.VERSION.SDK_INT < 29) { done?.invoke(false); return }
+        Thread({
+            val ok = runCatching { save(app, report(app)) }.onFailure { Log.w("Karaoke", "diagnostics", it) }.isSuccess
+            done?.invoke(ok)
+        }, "Diagnostics").start()
+    }
+
+    /**
+     * CPU used by each of the app's processes and their busiest threads since they
+     * started (from /proc): what keeps working in the background.
+     */
+    private fun cpu(app: Application): String {
+        val sb = StringBuilder("== CPU（程序啟動以來）==\n")
+        val hz = 100.0  // USER_HZ on Android
+        val uptime = runCatching { File("/proc/uptime").readText().split(" ")[0].toDouble() }.getOrDefault(0.0)
+        val am = app.getSystemService(ActivityManager::class.java)
+        for (p in am.runningAppProcesses.orEmpty().filter { it.uid == android.os.Process.myUid() }) {
+            val st = runCatching { File("/proc/${p.pid}/stat").readText() }.getOrNull() ?: continue
+            val f = st.substringAfterLast(") ").split(" ")
+            val cpu = (f[11].toLong() + f[12].toLong()) / hz          // utime + stime
+            val age = uptime - f[19].toLong() / hz                     // since starttime
+            sb.append("${p.processName} pid=${p.pid} 用了 ${"%.1f".format(cpu)} 秒 CPU／活了 ${"%.0f".format(age)} 秒 importance=${p.importance}\n")
+            val threads = File("/proc/${p.pid}/task").listFiles().orEmpty().mapNotNull { t ->
+                runCatching {
+                    val s = File(t, "stat").readText()
+                    val name = s.substringAfter('(').substringBeforeLast(')')
+                    val g = s.substringAfterLast(") ").split(" ")
+                    name to (g[11].toLong() + g[12].toLong()) / hz
+                }.getOrNull()
+            }.sortedByDescending { it.second }
+            for ((name, s) in threads.take(15)) sb.append("    ${"%7.1f".format(s)} 秒  $name\n")
+        }
+        return sb.append('\n').toString()
     }
 
     private fun report(app: Application): String {
@@ -47,6 +78,7 @@ object Diagnostics {
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
         sb.append("Karaoke $version · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n")
         sb.append("寫入：${fmt.format(Date())}\n\n")
+        runCatching { sb.append(cpu(app)) }
         File(app.filesDir, "last_crash.txt").takeIf { it.isFile }?.let {
             sb.append("== 上次閃退（Java）==\n").append(it.readText().take(8000)).append("\n\n")
         }
