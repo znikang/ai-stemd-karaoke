@@ -52,7 +52,7 @@ object Diagnostics {
     private fun cpu(app: Application): String {
         val sb = StringBuilder("== CPU（程序啟動以來）==\n")
         val hz = 100.0  // USER_HZ on Android
-        val uptime = runCatching { File("/proc/uptime").readText().split(" ")[0].toDouble() }.getOrDefault(0.0)
+        val uptime = android.os.SystemClock.elapsedRealtime() / 1000.0
         val am = app.getSystemService(ActivityManager::class.java)
         for (p in am.runningAppProcesses.orEmpty().filter { it.uid == android.os.Process.myUid() }) {
             val st = runCatching { File("/proc/${p.pid}/stat").readText() }.getOrNull() ?: continue

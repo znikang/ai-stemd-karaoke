@@ -345,7 +345,14 @@ class SeparationService : Service() {
             SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
             return
         }
+        // A stop from here on (even while the model loads) is kept until the next job.
+        NativeBridge.whisperResetCancel()
         inWhisper = true
+        if (!visible) {  // left the screen just now
+            inWhisper = false
+            SeparationStatus.sendLyrics(this, job.key, LYRICS_PAUSED)
+            return
+        }
         val phone = PhoneLyrics(this)
         try {
             // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
