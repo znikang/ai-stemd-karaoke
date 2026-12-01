@@ -23,7 +23,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
@@ -55,10 +55,11 @@ fun MacTab(vm: KaraokeViewModel) {
     val paired = remember(version) { vm.mac.pairedName }
     val useMac by vm.useMac.collectAsStateWithLifecycle()
     var pairing by remember { mutableStateOf<MacService?>(null) }
-    // Look for Macs only while this tab is open (multicast costs battery).
-    DisposableEffect(Unit) {
+    // Look for Macs only while this tab is open and on screen (multicast costs battery;
+    // the tab stays "open" when the app goes to the background).
+    LifecycleStartEffect(Unit) {
         vm.mac.startDiscovery()
-        onDispose { vm.mac.stopDiscovery() }
+        onStopOrDispose { vm.mac.stopDiscovery() }
     }
     val card = CardDefaults.cardColors(containerColor = Panel)
     Column(
