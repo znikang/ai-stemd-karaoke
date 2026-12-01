@@ -250,6 +250,15 @@ class SeparationService : Service() {
             SeparationStatus.sendLyrics(this, j.key, LYRICS_PAUSED)
             finishOne()
         }
+        // The cancel does not reliably stop whisper.cpp mid-pass (the reports showed it
+        // running on for minutes). With no separation left to do here, end this process:
+        // that stops it at once. The song's timing starts again when the app is back;
+        // WAVs a separation left uncompressed are compressed by the app at its next start.
+        if (inWhisper && queue.none { !it.lyricsOnly }) {
+            current?.let { SeparationStatus.sendLyrics(this, it, LYRICS_PAUSED) }
+            Log.i("Karaoke", "app hidden during Whisper: ending the separation process")
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     private fun run(job: Job) {
