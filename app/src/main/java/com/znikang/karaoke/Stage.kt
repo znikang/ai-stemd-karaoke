@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +69,16 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
         } else {
             KtvSubtitles(l, s.position, s.vocal, w, h)
         }
+        // 音準評分: the notes and the singer along the top, the score at the end.
+        if (s.scoring && s.pitch != null && s.score != null && s.hasVocalStem) {
+            val laneH = (h * 0.24f).coerceIn(56f, 220f)
+            PitchLane(
+                s, laneH,
+                Modifier.align(Alignment.TopCenter).padding(horizontal = (w * 0.03f).dp, vertical = (h * 0.04f).dp)
+                    .fillMaxWidth().height(laneH.dp),
+            )
+        }
+        ScoreResultCard(s.scoreResult, (h * 0.16f).coerceIn(28f, 140f), Modifier.align(Alignment.Center))
     }
 }
 

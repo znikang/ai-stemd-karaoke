@@ -40,6 +40,10 @@ object Settings {
     fun bgMusic(c: Context): Float = prefs(c).getFloat("bgMusic", 1f)
     fun setBgMusic(c: Context, v: Float) = prefs(c).edit().putFloat("bgMusic", v).apply()
 
+    /** 音準評分: the phone's mic listens to the room's singing (needs the mic permission). */
+    fun scoring(c: Context): Boolean = prefs(c).getBoolean("scoring", false)
+    fun setScoring(c: Context, on: Boolean) = prefs(c).edit().putBoolean("scoring", on).apply()
+
     /** The plan to separate with now: "" = CPU. */
     fun separationConfig(c: Context): String = npuConfig(c)?.takeIf { useNpu(c) } ?: ""
 }

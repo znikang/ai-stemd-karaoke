@@ -88,6 +88,7 @@ object MacSeparation {
         dir.deleteRecursively()
         // Beats / levels / sections and where the singing is, from WAVs (decoded for this if need be).
         File(Songs.dir(c, key), "vocal.act").delete()
+        File(Songs.dir(c, key), "vocal.pitch").delete()  // 音準評分's tune: from these vocals next time
         val i = Songs.wav(c, key, Songs.Part.INSTRUMENTAL)
         val v = Songs.wav(c, key, Songs.Part.VOCALS)
         try {

@@ -51,6 +51,10 @@ data class KaraokeState(
     val bgMusic: Float = 1f,         // 隨音樂 0..1
     val music: MusicMap? = null,     // beats, stem levels, sections of this song
     val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
+    val scoring: Boolean = false,    // 音準評分 on (設定)
+    val pitch: ShortArray? = null,   // the original singer's pitch per 20 ms (RefPitch)
+    val score: ScoreView? = null,    // the score so far and the singer's pitch, while scoring
+    val scoreResult: ScoreResult? = null,  // shown for a few seconds when a song ends
 ) {
     enum class Status { Empty, Loading, Ready, Error }
 }
@@ -62,8 +66,24 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private val handle = App.instance.native
     private var streamOpen = false
     private var songKey: String? = null
-    private val _state = MutableStateFlow(KaraokeState(bgMusic = Settings.bgMusic(app), bg = Settings.bgTheme(app)))
+    private val _state = MutableStateFlow(KaraokeState(bgMusic = Settings.bgMusic(app), bg = Settings.bgTheme(app), scoring = Settings.scoring(app)))
     val state: StateFlow<KaraokeState> = _state
+
+    // 音準評分 (declared before init: the poll loop starts there)
+    @Volatile private var scorer: PitchScorer? = null
+    /** Song position as last polled, when (nanoTime), and how fast it moves: the mic frames' song time. */
+    @Volatile private var posAt = 0f
+    @Volatile private var posNanos = 0L
+    @Volatile private var posRate = 0f
+    private val mic = PitchMic { nanos, midi, rms ->
+        val sc = scorer
+        val st = _state.value
+        if (sc != null && posRate > 0f && !st.vocalsOn) {
+            val pos = posAt + (nanos - posNanos) / 1e9f * posRate
+            sc.feed(pos, midi, rms, st.key)
+        }
+    }
+
 
     private val prefs = app.getSharedPreferences("songs", Context.MODE_PRIVATE)
     private val lyricsStore = LyricsStore(app)
@@ -153,7 +173,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
     private fun afterLoad(key: String, mix: Songs.Wav, vocals: Songs.Wav?) {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val (map, vocal) = withContext(Dispatchers.Default) {
+            val (mapVocal, pitch) = withContext(Dispatchers.Default) {
                 try {
                     val f = MusicMap.file(Songs.dir(app, key))
                     val map = MusicMap.load(f)?.takeIf { it.withVocals || vocals == null } ?: run {
@@ -161,13 +181,19 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                         if (err != null) Log.w("Karaoke", "music map: $err")
                         MusicMap.load(f)
                     }
-                    map to vocals?.let { VocalActivity.load(app, key, it.file) }
+                    val vocal = vocals?.let { VocalActivity.load(app, key, it.file) }
+                    // 音準評分: the original's pitch (worked out once, a few seconds, then cached).
+                    val pitch = vocals?.let { runCatching { RefPitch.load(app, key, it.file) }.getOrNull() }
+                    (map to vocal) to pitch
                 } finally {
                     mix.done()
                     vocals?.done()
                 }
             }
-            if (songKey == key) _state.update { it.copy(music = map, vocal = vocal ?: it.vocal) }
+            val (map, vocal) = mapVocal
+            if (songKey != key) return@launch
+            if (pitch != null && pitch.isNotEmpty()) scorer = PitchScorer(pitch)
+            _state.update { it.copy(music = map, vocal = vocal ?: it.vocal, pitch = pitch ?: it.pitch) }
         }
     }
 
@@ -249,10 +275,14 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                         publishSession()
                         // The engine stops by itself at the end: next song in the queue.
                         val st = _state.value
-                        if (!st.playing && st.status == KaraokeState.Status.Ready && st.duration > 0 && st.position >= st.duration - 0.5f) next()
+                        if (!st.playing && st.status == KaraokeState.Status.Ready && st.duration > 0 && st.position >= st.duration - 0.5f) {
+                            finishScore()
+                            next()
+                        }
                     }
                 }
                 if (++tick % 20 == 0) NativeBridge.collectGarbage(handle)
+                pollScoring()
                 // Battery: a low-latency audio stream wakes the CPU every few ms even while it
                 // plays silence, so close it 5 s after pausing (play opens it again).
                 val now = SystemClock.elapsedRealtime()
@@ -605,8 +635,10 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(status = KaraokeState.Status.Loading, title = title, message = "讀取中…", progress = 0f,
                     hasVocalStem = false, separation = SeparationStatus.states.value[key],
                     key = keyShift, tempo = 1f, guide = guide, position = 0f,
-                    lyrics = null, lyricsStatus = "", vocal = null, bg = bgFor(key), music = null)
+                    lyrics = null, lyricsStatus = "", vocal = null, bg = bgFor(key), music = null,
+                    pitch = null, score = null)
         }
+        scorer = null
         loadLyrics(key)
         NativeBridge.setTranspose(handle, keyShift.toFloat())
         NativeBridge.setTempo(handle, 1f)
@@ -996,7 +1028,54 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         refreshNpu()
     }
 
+    // ------------------------------------------------------------------ 音準評分
+
+    /** 設定 → 音準評分 (the mic permission is asked for by the switch first). */
+    fun setScoring(on: Boolean) {
+        Settings.setScoring(getApplication(), on)
+        _state.update { it.copy(scoring = on, score = if (on) it.score else null) }
+        if (!on) mic.stop()
+    }
+
+    /**
+     * Every poll: the mic runs only while a separated song plays with the app on
+     * screen and scoring is on; the score and the singer's pitch go to the stage.
+     */
+    private fun pollScoring() {
+        val st = _state.value
+        posAt = st.position
+        posNanos = System.nanoTime()
+        posRate = if (st.playing) st.tempo else 0f
+        val want = st.scoring && App.visible && st.playing && scorer != null && st.hasVocalStem
+        if (want && !mic.isRunning) mic.start(getApplication())
+        else if (!want && mic.isRunning) mic.stop()
+        val sc = scorer
+        if (st.scoring && sc != null && App.visible) {
+            val v = sc.view(active = !st.vocalsOn)
+            if (v != st.score) _state.update { it.copy(score = v) }
+        }
+    }
+
+    /** The song played to the end: its score, if enough was sung along (best per song kept). */
+    private fun finishScore() {
+        val sc = scorer ?: return
+        val st = _state.value
+        val key = songKey ?: return
+        mic.stop()
+        if (!st.scoring || !sc.complete()) return
+        val score = sc.score()
+        val best = prefs.getInt("best_$key", -1)
+        if (score > best) prefs.edit().putInt("best_$key", score).apply()
+        val result = ScoreResult(st.title, score, best in 0 until score, System.currentTimeMillis())
+        _state.update { it.copy(scoreResult = result) }
+        viewModelScope.launch {
+            delay(8_000)
+            _state.update { if (it.scoreResult === result) it.copy(scoreResult = null) else it }
+        }
+    }
+
     override fun onCleared() {
+        mic.stop()
         mac.stopDiscovery()
         // The engine belongs to the process (App); just stop the song.
         NativeBridge.setPlaying(handle, false)

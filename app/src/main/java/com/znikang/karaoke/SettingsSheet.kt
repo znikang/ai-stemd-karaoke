@@ -1,5 +1,10 @@
 package com.znikang.karaoke
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +70,8 @@ fun SettingsSheet(vm: KaraokeViewModel, onDismiss: () -> Unit) {
             BackgroundSettings(vm)
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             SubtitleSettings(vm)
+            HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
+            ScoringSettings(vm)
             HorizontalDivider(color = Bg, modifier = Modifier.padding(vertical = 8.dp))
             Text("分離人聲：NPU 加速", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
@@ -158,6 +165,32 @@ private fun BackgroundSettings(vm: KaraokeViewModel) {
         for ((label, v) in listOf("關" to 0f, "柔和" to 0.5f, "熱鬧" to 1f))
             FilterChip(selected = s.bgMusic == v, onClick = { vm.setBgMusic(v) }, label = { Text(label) })
     }
+}
+
+/** 音準評分: on / off; turning it on asks for the mic first. */
+@Composable
+private fun ScoringSettings(vm: KaraokeViewModel) {
+    val s by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        denied = !ok
+        if (ok) vm.setScoring(true)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("音準評分", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Switch(checked = s.scoring, onCheckedChange = { on ->
+            if (!on) vm.setScoring(false)
+            else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.setScoring(true)
+            else ask.launch(Manifest.permission.RECORD_AUDIO)
+        })
+    }
+    Text(
+        "用手機的麥克風聽房間裡的歌聲，跟原唱的音高比，畫面上方顯示音符和分數，唱完給總分。"
+            + "只聽音高：不錄音、不存檔、不會從喇叭放出來。分離過人聲的歌、唱伴唱時才評分；手機要放在唱歌的人附近。",
+        color = TextDim, fontSize = 13.sp,
+    )
+    if (denied) Text("沒有麥克風權限，無法評分（可到系統設定 → 應用程式 → 權限打開）", color = Color(0xFFFF8A80), fontSize = 13.sp)
 }
 
 @Composable

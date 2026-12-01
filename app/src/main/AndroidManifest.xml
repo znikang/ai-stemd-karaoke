@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No RECORD_AUDIO on purpose: the singer's voice never goes through
-         the phone (external mic / mixer); the app only plays the backing. -->
+    <!-- 音準評分 only (off until turned on in 設定): the mic's pitch, compared
+         with the original singer. Never recorded, kept or played back: the
+         singer's voice still goes through an external mic / mixer. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Separating vocals keeps going with the screen off (foreground service). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
