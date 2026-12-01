@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -52,6 +53,7 @@ enum class BgTheme(val label: String) {
     ANIMALS("小動物"),
     PARTICLES("粒子"),
     STARS("星空"),
+    FIRE("火焰"),
 }
 
 /** 輪播 without a song (or without beats): how long each theme stays, and the crossfade. */
@@ -59,7 +61,7 @@ private const val ROTATE_S = 45f
 private const val FADE_S = 2f
 /** 輪播 at a section change (or 換背景 while a song plays): a quick crossfade and a flash. */
 private const val SWITCH_FADE_S = 0.6f
-private val ROTATION = listOf(BgTheme.GLOW, BgTheme.PARTICLES, BgTheme.STARS, BgTheme.ANIMALS)
+private val ROTATION = listOf(BgTheme.GLOW, BgTheme.PARTICLES, BgTheme.FIRE, BgTheme.STARS, BgTheme.ANIMALS)
 
 /** The song as the background follows it: its music map, where it is, and how much to move (隨音樂, 0..1). */
 class MusicInput(val map: MusicMap, val position: Float, val playing: Boolean, val tempo: Float, val amount: Float)
@@ -183,6 +185,7 @@ private fun DrawScope.drawTheme(theme: BgTheme, t: Float, p: Pulse, animals: Ani
             BgTheme.GLOW, BgTheme.AUTO, BgTheme.ANIMALS -> drawGlow(t, p)
             BgTheme.PARTICLES -> drawParticles(t, p)
             BgTheme.STARS -> drawStars(t, p)
+            BgTheme.FIRE -> drawFire(t, p)
         }
     }
 }
@@ -254,6 +257,96 @@ private fun DrawScope.drawParticles(t: Float, p: Pulse) {
         val c = colors[i % colors.size]
         drawCircle(c.copy(alpha = ((0.15f + 0.6f * twinkle) * (0.5f + 0.5f * p.other)).coerceAtMost(1f)), rad * 3, Offset(x, y))
         drawCircle(Color.White.copy(alpha = 0.4f + 0.5f * twinkle), rad, Offset(x, y))
+    }
+}
+
+// ------------------------------------------------------------------ 火焰
+
+/** Flame layers, outside in: colour at the base, how big next to the outer layer. */
+private val FLAME_LAYERS = listOf(
+    Color(0xFFC62828) to 1f,
+    Color(0xFFFF6D00) to 0.8f,
+    Color(0xFFFFB300) to 0.58f,
+    Color(0xFFFFF3B0) to 0.34f,
+)
+private const val TONGUES = 9
+
+/** Smooth flicker -1..1 (a few sines, so it never repeats visibly). */
+private fun flicker(t: Float, seed: Int): Float {
+    val a = rnd(seed, 11) * 6.28f
+    return (0.5f * sin(t * (5.1f + rnd(seed, 12) * 2f) + a) +
+        0.3f * sin(t * (8.7f + rnd(seed, 13) * 3f) + a * 1.7f) +
+        0.2f * sin(t * (13.3f + rnd(seed, 14) * 4f) + a * 2.3f))
+}
+
+/**
+ * A fire burning along the bottom: the flames jump on each beat (higher on the
+ * bar start, some tongues more than others on a hard drum hit), glow with the
+ * bass, and throw sparks up on the hits.
+ */
+private fun DrawScope.drawFire(t: Float, p: Pulse) {
+    val w = size.width
+    val h = size.height
+    val cx = w / 2
+    val base = h * 1.02f
+    val fireW = w * 0.95f
+    val tall = min(h * 0.42f, w * 0.9f)
+    val beat = floor(p.phase).toInt()
+    val jump = p.beatPulse * (if (p.downbeat) 0.55f else 0.38f)
+    val heat = (0.35f + 0.4f * p.bass + 0.25f * p.drums).coerceAtMost(1f)
+
+    // Night and the warm light the fire throws on it.
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF07040A), Color(0xFF1C0806), Color(0xFF3A0E05))))
+    drawRect(
+        Brush.radialGradient(
+            listOf(Color(0xFFFF5A1F).copy(alpha = 0.18f + 0.35f * heat + 0.15f * p.beatPulse), Color.Transparent),
+            Offset(cx, base), max(w, h) * (0.55f + 0.12f * p.bass + 0.06f * p.beatPulse),
+        ),
+        blendMode = BlendMode.Plus,
+    )
+
+    // The flames: the same tongues in each layer, smaller and brighter inwards.
+    val path = Path()
+    for ((layer, lc) in FLAME_LAYERS.withIndex()) {
+        val (color, k) = lc
+        for (i in 0 until TONGUES) {
+            val u = (i + 0.5f) / TONGUES                            // 0..1 across
+            val edge = sin(u * PI.toFloat())                        // lower at the sides
+            val x = cx + (u - 0.5f) * fireW * (0.55f + 0.45f * k) + flicker(t * 0.3f, i * 7 + 3) * w * 0.01f
+            val kick = if (rnd(i, beat) < 0.25f + 0.5f * p.hit) 1f + 0.6f * p.hit else 1f
+            val f = flicker(t, i * 31 + layer * 5)
+            val tongue = tall * (0.45f + 0.55f * edge) * (0.55f + 0.45f * rnd(i, 21)) * k *
+                (1f + 0.12f * f + jump * kick + 0.15f * p.drums)
+            val hw = fireW / TONGUES * (0.95f + 0.4f * rnd(i, 22)) * (0.6f + 0.4f * k)
+            val sway = (flicker(t * 0.7f, i * 13 + layer) * 0.55f + 0.25f * f) * hw
+            val tip = Offset(x + sway, base - tongue)
+            path.reset()
+            path.moveTo(x - hw, base)
+            path.cubicTo(x - hw, base - tongue * 0.35f, x - hw * 0.45f + sway * 0.5f, base - tongue * 0.72f, tip.x, tip.y)
+            path.cubicTo(x + hw * 0.45f + sway * 0.5f, base - tongue * 0.72f, x + hw, base - tongue * 0.35f, x + hw, base)
+            path.close()
+            val a = (0.55f + 0.35f * heat).coerceAtMost(0.95f)
+            drawPath(
+                path,
+                Brush.verticalGradient(listOf(color.copy(alpha = 0f), color.copy(alpha = a), color.copy(alpha = a)), tip.y, base),
+                blendMode = BlendMode.Plus,
+            )
+        }
+    }
+
+    // Sparks rising; more and brighter on the hits.
+    val sparks = 46
+    for (i in 0 until sparks) {
+        val life = 1.8f + 1.6f * rnd(i, 31)
+        val ph = ((t / life + rnd(i, 32)) % 1f)
+        val x = cx + (rnd(i, 33) - 0.5f) * fireW * 0.8f + sin(t * (1.5f + rnd(i, 34) * 2f) + i) * w * 0.035f * (0.3f + ph)
+        val y = base - tall * 0.2f - ph * h * (0.55f + 0.35f * rnd(i, 35))
+        val lit = (1f - ph) * (0.35f + 0.4f * p.drums + 0.6f * p.hit + 0.3f * p.beatPulse)
+        if (lit < 0.02f) continue
+        val rad = min(w, h) * (0.003f + 0.004f * rnd(i, 36))
+        val c = if (rnd(i, 37) < 0.5f) Color(0xFFFFC14D) else Color(0xFFFF7A2E)
+        drawCircle(c.copy(alpha = (lit * 0.45f).coerceAtMost(1f)), rad * 3.5f, Offset(x, y), blendMode = BlendMode.Plus)
+        drawCircle(Color(0xFFFFF4D0).copy(alpha = lit.coerceAtMost(1f)), rad, Offset(x, y), blendMode = BlendMode.Plus)
     }
 }
 
