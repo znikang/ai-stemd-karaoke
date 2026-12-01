@@ -51,7 +51,7 @@ object MacSeparation {
 
     /** Bytes of the stems downloaded into [stemDir]. */
     fun stemBytes(c: Context, key: String): Long =
-        stemDir(c, key).listFiles { f -> f.name.endsWith(".wav") }?.sumOf { it.length() } ?: 0L
+        stemDir(c, key).listFiles { f -> f.name.endsWith(".wav") || f.name.endsWith(".mp3") }?.sumOf { it.length() } ?: 0L
 
     /** Where MacClient downloads the stems of [key]. */
     fun stemDir(c: Context, key: String) = File(Songs.dir(c, key), "mac_stems")
