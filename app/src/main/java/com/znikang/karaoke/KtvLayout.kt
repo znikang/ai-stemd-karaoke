@@ -53,13 +53,49 @@ object KtvLayout {
         return estimate
     }
 
+    /**
+     * Line [i] without word timing, swept as it is sung: the colour moves on only
+     * while the vocals are heard (a breath or a held note waits) and is through
+     * when the singing of the line ends — instead of an even sweep at a guessed
+     * speed. Null when hardly any singing is heard there (then the plain sweep).
+     */
+    fun pacedPieces(l: SongLyrics, i: Int, nowMs: Long, vocal: BooleanArray): List<Pair<String, Float>>? {
+        val text = l.synced[i].text
+        val cs = text.codePoints().toArray().map { String(Character.toChars(it)) }
+        if (cs.isEmpty()) return emptyList()
+        val hop = VocalActivity.HOP_MS
+        val start = l.timeOf(i)
+        val end = lineEnd(l, i, vocal)
+        val a = (start / hop).toInt().coerceIn(0, vocal.size)
+        val b = (end / hop).toInt().coerceIn(a, vocal.size)
+        var total = 0
+        for (k in a until b) if (vocal[k]) total++
+        if (total < 3) return null
+        val p = when {
+            nowMs <= start -> 0.0
+            nowMs >= end -> 1.0
+            else -> {
+                val nowK = (nowMs / hop).toInt()
+                var done = 0.0
+                for (k in a until minOf(b, nowK)) if (vocal[k]) done++
+                if (nowK in a until b && vocal[nowK]) done += (nowMs - nowK * hop).toDouble() / hop
+                (done / total).coerceIn(0.0, 1.0)
+            }
+        }
+        val at = p * cs.size
+        return cs.mapIndexed { j, c -> c to (at - j).toFloat().coerceIn(0f, 1f) }
+    }
+
     fun frame(l: SongLyrics, nowMs: Long, vocal: BooleanArray? = null): KtvFrame {
         val n = l.synced.size
         if (n == 0) return KtvFrame()
         val cur = l.lineAt(nowMs)
         if (cur == n - 1 && nowMs > lineEnd(l, cur, vocal) + 3000) return KtvFrame()  // the song is sung: clear
+        fun sung(i: Int): List<Pair<String, Float>> =
+            (if (vocal != null && vocal.isNotEmpty() && l.wordsOf(i).isEmpty()) pacedPieces(l, i, nowMs, vocal) else null)
+                ?: l.sungPieces(i, nowMs)
         fun line(i: Int, sung: Boolean) =
-            if (i in 0 until n) KtvLine(i, if (sung) l.sungPieces(i, nowMs) else l.sungPieces(i, Long.MIN_VALUE / 4)) else null
+            if (i in 0 until n) KtvLine(i, if (sung) sung(i) else l.sungPieces(i, Long.MIN_VALUE / 4)) else null
         fun rows(a: KtvLine?, b: KtvLine?): Pair<KtvLine?, KtvLine?> {
             var top: KtvLine? = null
             var bottom: KtvLine? = null
