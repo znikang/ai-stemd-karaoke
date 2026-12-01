@@ -22,9 +22,11 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Diagnostics.install(this)
         val qnnCache = File(filesDir, "qnn").apply { mkdirs() }
         NativeBridge.setPaths(native, qnnCache.path, applicationInfo.nativeLibraryDir)
         if (isMainProcess()) {
+            Diagnostics.writeReport(this)  // Download/karaoke-log.txt: how the last runs ended
             SeparationStatus.listen(this)
             scope.launch { watchSeparation() }
         }
