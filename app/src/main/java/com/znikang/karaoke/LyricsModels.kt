@@ -103,6 +103,8 @@ private class WhisperAsr(c: Context, private val model: LyricsModel, fileName: S
         if (ctx != 0L) NativeBridge.whisperFree(ctx)
         ctx = 0L
     }
+
+    override fun progress() = NativeBridge.whisperProgress()
 }
 
 /** SenseVoice-Small, the sherpa-onnx int8 export (unpacked from its release archive). */
@@ -165,6 +167,8 @@ private class SenseVoiceAsr(private val c: Context, private val model: LyricsMod
         if (handle != 0L) NativeBridge.senseVoiceFree(handle)
         handle = 0L
     }
+
+    override fun progress() = NativeBridge.senseVoiceProgress()
 
     companion object {
         private const val ARCHIVE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" +

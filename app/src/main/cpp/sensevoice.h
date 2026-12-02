@@ -40,7 +40,9 @@ public:
     ~Model();
     // 16 kHz mono -> JSON (see toJson). lang: "zh", "ja", "en", "ko", "yue" or "" (auto).
     // Stops (returns "") when *abort becomes true.
-    std::string transcribe(const float* pcm, size_t n, const std::string& lang, const std::atomic<bool>* abort);
+    // *progress (if given) goes 0..100 as the chunks are done.
+    std::string transcribe(const float* pcm, size_t n, const std::string& lang, const std::atomic<bool>* abort,
+                           std::atomic<int>* progress = nullptr);
 
 private:
     struct Impl;

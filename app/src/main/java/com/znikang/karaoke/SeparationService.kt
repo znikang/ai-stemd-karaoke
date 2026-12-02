@@ -405,6 +405,7 @@ class SeparationService : Service() {
         val phone = PhoneLyrics(this, asr = job.model.asr(this))
         try {
             // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
+            SeparationStatus.sendLyrics(this, job.key, "準備人聲（解開音訊）…")
             val vocals = Songs.wav(this, job.key, Songs.Part.VOCALS) ?: Songs.wav(this, job.key, Songs.Part.ORIGINAL)
                 ?: error("找不到人聲")
             val tags = store.loadTags(job.key) ?: SongTags(job.title, "", "", 0.0)

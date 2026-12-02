@@ -23,6 +23,7 @@ std::string jstr(JNIEnv* env, jstring s) {
 }
 
 std::atomic<bool> gAbort{false};
+std::atomic<int> gProgress{0};
 
 }  // namespace
 
@@ -40,6 +41,9 @@ FN(void, senseVoiceFree)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<sv
 
 FN(void, senseVoiceCancel)(JNIEnv*, jobject) { gAbort.store(true); }
 
+// How far the running transcription is, 0..100.
+FN(jint, senseVoiceProgress)(JNIEnv*, jobject) { return gProgress.load(); }
+
 // A WAV (any rate / channels) -> JSON like whisperTranscribeWav, or null on failure.
 // UTF-8 bytes (not NewStringUTF: its "modified UTF-8" aborts on 4-byte characters).
 FN(jbyteArray, senseVoiceTranscribeWav)(JNIEnv* env, jobject, jlong h, jstring jwav, jstring jlang) {
@@ -56,7 +60,7 @@ FN(jbyteArray, senseVoiceTranscribeWav)(JNIEnv* env, jobject, jlong h, jstring j
     std::vector<float> pcm = buf.sampleRate == 16000
         ? std::move(mono) : stemdj::resample(mono.data(), n, buf.sampleRate, 16000);
     try {
-        const std::string json = m->transcribe(pcm.data(), pcm.size(), jstr(env, jlang), &gAbort);
+        const std::string json = m->transcribe(pcm.data(), pcm.size(), jstr(env, jlang), &gAbort, &gProgress);
         if (gAbort.load()) return nullptr;
         jbyteArray out = env->NewByteArray(static_cast<jsize>(json.size()));
         if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(json.size()), reinterpret_cast<const jbyte*>(json.data()));

@@ -303,15 +303,20 @@ Model::Model(const std::string& modelPath, const std::string& tokensPath, int th
 
 Model::~Model() = default;
 
-std::string Model::transcribe(const float* pcm, size_t n, const std::string& lang, const std::atomic<bool>* abort) {
+std::string Model::transcribe(const float* pcm, size_t n, const std::string& lang, const std::atomic<bool>* abort,
+                              std::atomic<int>* progress) {
     int64_t langId = 0;
     for (const auto& [name, id] : impl_->langs) if (name == lang) langId = id;
     Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const char* inNames[] = {"x", "x_length", "language", "text_norm"};
     const char* outNames[] = {"logits"};
     std::vector<Token> all;
-    for (const auto& [s, e] : chunks(pcm, n, 25.0)) {
+    const auto parts = chunks(pcm, n, 25.0);
+    if (progress) progress->store(0);
+    size_t done = 0;
+    for (const auto& [s, e] : parts) {
         if (abort && abort->load()) return "";
+        if (progress) progress->store(static_cast<int>(100 * done++ / std::max<size_t>(1, parts.size())));
         int frames = 0, lfrFrames = 0;
         const std::vector<float> fb = fbank(pcm + s, e - s, &frames);
         std::vector<float> x = lfrCmvn(fb, frames, impl_->negMean, impl_->invStd, impl_->window, impl_->shift, &lfrFrames);
@@ -335,6 +340,7 @@ std::string Model::transcribe(const float* pcm, size_t n, const std::string& lan
         auto toks = ctcGreedy(outs[0].GetTensorData<float>(), t, v, impl_->tokens, static_cast<double>(s) / kRate);
         all.insert(all.end(), toks.begin(), toks.end());
     }
+    if (progress) progress->store(100);
     return toJson(all);
 }
 

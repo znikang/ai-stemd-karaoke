@@ -64,6 +64,8 @@ object NativeBridge {
     external fun senseVoiceInit(modelPath: String, tokensPath: String, threads: Int): Long
     external fun senseVoiceFree(handle: Long)
     external fun senseVoiceCancel()
+    /** How far the running SenseVoice transcription is, 0..100. */
+    external fun senseVoiceProgress(): Int
     /** UTF-8 JSON bytes (see whisperTranscribeWav), null on failure. */
     external fun senseVoiceTranscribeWav(handle: Long, wavPath: String, language: String?): ByteArray?
 
@@ -71,6 +73,8 @@ object NativeBridge {
     external fun whisperCancel()
     /** Lets transcriptions run again after whisperCancel(). */
     external fun whisperResetCancel()
+    /** How far the running transcription is, 0..100. */
+    external fun whisperProgress(): Int
     external fun whisperTranscribeWav(ctx: Long, wavPath: String, language: String?, threads: Int): String?
 
     // --- NPU test: only in the :npuprobe process (a DSP failure aborts the process) ---

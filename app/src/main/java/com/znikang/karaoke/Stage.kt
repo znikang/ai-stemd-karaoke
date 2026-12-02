@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -68,6 +69,16 @@ fun Stage(s: KaraokeState, modifier: Modifier = Modifier) {
             }
         } else {
             KtvSubtitles(l, s.position, s.vocal, w, h)
+            // Lyrics work on this song while its lyrics show (e.g. 重新對時間): how far it is.
+            if (s.lyricsStatus.isNotEmpty() && !SeparationService.lyricsFinished(s.lyricsStatus)) {
+                Text(
+                    s.lyricsStatus, color = TextMain, fontSize = (h * 0.035f).coerceIn(11f, 22f).sp, maxLines = 1,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(end = (w * 0.02f).dp, top = (if (s.scoring && s.pitch != null && s.hasVocalStem)
+                            h * 0.04f + (h * 0.24f).coerceIn(56f, 220f) + 6f else h * 0.02f).dp)  // under the pitch lane
+                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
         }
         // 音準評分: the notes and the singer along the top, the score at the end.
         if (s.scoring && s.pitch != null && s.score != null && s.hasVocalStem) {
