@@ -797,7 +797,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val waitingSep = SeparationStatus.states.value.filter { (k, v) ->
             k != key && v is SepState.Running && v.stage.startsWith("排隊中") && k !in MacSeparation.active
         }.keys
-        val waitingLyrics = SeparationStatus.lyrics.value.filter { (k, v) -> k != key && v == SeparationService.LYRICS_WAITING }.keys
+        val waitingLyrics = SeparationStatus.lyrics.value.filter { (k, v) -> k != key && SeparationService.lyricsWaiting(v) }.keys
         cancelSeparation(key)
         if (waitingSep.isEmpty() && waitingLyrics.isEmpty()) return
         viewModelScope.launch {
@@ -805,7 +805,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
             // (Still queued in a live process: these are ignored there.)
             for (k in waitingSep) if ((SeparationStatus.states.value[k] as? SepState.Running)?.stage?.startsWith("排隊中") == true)
                 SeparationService.enqueue(app, k, SeparationStatus.titles[k] ?: k)
-            for (k in waitingLyrics) if (SeparationStatus.lyrics.value[k] == SeparationService.LYRICS_WAITING)
+            for (k in waitingLyrics) if (SeparationStatus.lyrics.value[k]?.let(SeparationService::lyricsWaiting) == true)
                 SeparationService.enqueueLyrics(app, k, SeparationStatus.titles[k] ?: k, first = false)
         }
     }

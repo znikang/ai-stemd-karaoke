@@ -207,22 +207,22 @@ class SeparationService : Service() {
             LyricsModel.of(intent.getStringExtra(EXTRA_MODEL)))
         place(job, first)
         Log.i("Karaoke", "queued ${if (lyricsOnly) "lyrics" else "separation"} $key first=$first; running=$current; waiting=${queue.map { it.key }}")
-        if (!lyricsOnly) SeparationStatus.send(this, key, SepState.Running(waitingStage(), 0f))
+        announceWaiting()
         return START_NOT_STICKY
     }
 
     /**
-     * Separations go before lyrics work (Whisper, 1-2 min a song, more the first
-     * time: the model download): a song to sing must not wait behind 重新對時間.
-     * [first]: the song being sung, at the front of its kind.
+     * Separations go before other lyrics work: a song to sing must not wait behind
+     * 重新對時間 of others. [first]: the song being sung goes next, lyrics too: with
+     * SenseVoice its timing takes well under a minute, while each separation waiting
+     * takes minutes (behind all of them it looked stuck at 等對歌詞時間).
      */
     private fun place(job: Job, first: Boolean) = synchronized(queue) {
         val l = ArrayList(queue)
         val seps = l.count { !it.lyricsOnly }
         val at = when {
-            !job.lyricsOnly && first -> 0
+            first -> 0                       // the song being sung: right after what runs now
             !job.lyricsOnly -> seps          // after the separations, before any lyrics work
-            first -> seps                    // lyrics: first of the lyrics work
             else -> l.size
         }
         l.add(at, job)
@@ -237,9 +237,18 @@ class SeparationService : Service() {
         return "排隊中｜$what「${currentTitle.ifEmpty { c }}」"
     }
 
-    /** Waiting separations: what they wait for now. */
+    /** Waiting work: what it waits for now (lyrics: also how many are ahead). */
     private fun announceWaiting() {
-        for (j in queue) if (!j.lyricsOnly) SeparationStatus.send(this, j.key, SepState.Running(waitingStage(), 0f))
+        val ahead = ArrayList(queue)
+        for ((i, j) in ahead.withIndex()) {
+            if (!j.lyricsOnly) {
+                SeparationStatus.send(this, j.key, SepState.Running(waitingStage(), 0f))
+            } else {
+                val now = current?.let { c -> (if (currentLyrics) "對歌詞時間" else "分離") + "「${currentTitle.ifEmpty { c }}」" }
+                val more = if (i > 0) "，再 $i 首" else ""
+                SeparationStatus.sendLyrics(this, j.key, LYRICS_WAITING_PREFIX + (now?.let { "（前面：$it$more）" } ?: ""))
+            }
+        }
     }
 
     /**
@@ -513,6 +522,10 @@ class SeparationService : Service() {
         private const val EXTRA_MODEL = "lyricsModel"
         const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
         const val LYRICS_WAITING = "排隊抓歌詞（正在分離的那首做完就輪到）"
+        /** Queued lyrics work, with what is ahead: "等對歌詞時間（前面：分離「…」，再 2 首）". */
+        const val LYRICS_WAITING_PREFIX = "等對歌詞時間"
+
+        fun lyricsWaiting(msg: String) = msg == LYRICS_WAITING || msg.startsWith(LYRICS_WAITING_PREFIX)
         const val LYRICS_BROKEN = "歌詞中斷（可在曲庫 ⋯ 重新抓歌詞）"
         /** Whisper waits for the app to be on screen again (it is not run in the background). */
         const val LYRICS_PAUSED = "回到 App 時再對歌詞時間"

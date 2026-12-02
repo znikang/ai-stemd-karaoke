@@ -192,7 +192,8 @@ private fun SeparationList(vm: KaraokeViewModel) {
         val st = e.value as SepState.Running
         Triple(e.key, if (st.stage.startsWith("排隊中")) waitingLabel(st.stage) else "${st.stage} ${(st.progress * 100).toInt()}%", st.stage.startsWith("排隊中"))
     } + lyricsWork.entries.filter { it.value.isNotEmpty() && !SeparationService.lyricsFinished(it.value) }.map { e ->
-        Triple(e.key, if (e.value == SeparationService.LYRICS_WAITING) "等對歌詞時間" else e.value, e.value == SeparationService.LYRICS_WAITING)
+        val waiting = SeparationService.lyricsWaiting(e.value)
+        Triple(e.key, if (e.value == SeparationService.LYRICS_WAITING) "等對歌詞時間" else e.value, waiting)
     }).sortedBy { if (it.third) 1 else 0 }
     if (rows.isEmpty()) {
         Text("沒有歌在處理。加入曲庫的歌會自動排隊分離人聲，分好再聽人聲對歌詞時間（設定裡選的辨識模型，預設 SenseVoice）。",
@@ -233,7 +234,7 @@ private fun SepLabel(song: Song?, st: SepState?) {
     }
     val work = song?.let { lyricsWork[it.key] }?.takeIf { it.isNotEmpty() && !SeparationService.lyricsFinished(it) }
     val lyrics = when {
-        work != null -> if (work == SeparationService.LYRICS_WAITING) "等對歌詞時間" else "對歌詞時間中"
+        work != null -> if (SeparationService.lyricsWaiting(work)) "等對歌詞時間" else "對歌詞時間中"
         song == null -> ""
         song.lyrics == Songs.LYRICS_WORDS -> "逐字歌詞"
         song.lyrics == Songs.LYRICS_LINES -> "逐行歌詞"
