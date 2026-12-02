@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -81,8 +82,24 @@ private fun LyricsSearch(vm: KaraokeViewModel, s: KaraokeState, onPicked: () -> 
                 enabled = title.isNotBlank() && !busy,
             ) { Text(if (busy) "搜尋中…" else "搜尋") }
         }
+        var pasting by remember { mutableStateOf(false) }
+        var pasted by remember { mutableStateOf("") }
+        TextButton(onClick = { pasting = !pasting }) {
+            Text(if (pasting) "收起貼上歌詞" else "找不到？貼上歌詞（新歌網站常常還沒有）")
+        }
+        if (pasting) {
+            OutlinedTextField(
+                value = pasted, onValueChange = { pasted = it },
+                label = { Text("一行一句，從別的地方複製貼上") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp),
+            )
+            Button(onClick = { vm.pasteLyrics(pasted); onPicked() }, enabled = pasted.isNotBlank()) {
+                Text("用這段歌詞，聽人聲自動對時間")
+            }
+            return@Column
+        }
         val list = hits
-        if (list != null && list.isEmpty()) Text("沒找到。試試只填歌名，或改成原文歌名。", color = TextDim, fontSize = 13.sp)
+        if (list != null && list.isEmpty()) Text("沒找到。試試只填歌名、改成原文歌名，或在上面貼上歌詞。", color = TextDim, fontSize = 13.sp)
         if (list != null) {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(list, key = { it.id }) { h ->

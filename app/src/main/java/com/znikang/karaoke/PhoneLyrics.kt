@@ -144,7 +144,11 @@ class PhoneLyrics(
         var times: List<Long>?
         if (current != null && current.synced.isNotEmpty()) {
             lines = current.synced.map { it.text }
-            times = current.synced.map { it.timeMs }
+            times = current.synced.map { it.timeMs }.takeIf { t -> t.any { it > 0 } }
+        } else if (current != null && current.plain.isNotBlank()) {
+            // 貼上的歌詞 (or LRCLIB's plain text): no line times, all from the vocals.
+            lines = current.plain.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            times = null
         } else {
             status("找歌詞（LRCLIB）…")
             hit = runCatching { LrcLib.find(tags) }.getOrNull()
@@ -195,8 +199,10 @@ class PhoneLyrics(
         }
         if (current != null) return null  // keep what the user has
         hit?.takeIf { it.synced != null }?.let { return it.toLyrics() }
-        if (heard.isEmpty()) return null
-        return build("手機聽寫", tags.title, tags.artist, LyricsAligner.linesFromWhisper(heard))
+        // No lyrics anywhere (a new song LRCLIB doesn't have yet): nothing, rather than the
+        // recognizer's own transcript, which for singing is mostly wrong words. 貼上歌詞
+        // (歌詞 → 搜尋歌詞) gives the text; the vocals then time it.
+        return null
     }
 
     private fun build(source: String, name: String, artist: String, lines: List<AlignedLine>) = SongLyrics(

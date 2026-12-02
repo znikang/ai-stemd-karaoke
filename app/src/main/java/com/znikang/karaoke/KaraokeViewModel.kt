@@ -613,6 +613,31 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 貼上歌詞: lyrics typed or pasted for the song being sung (one line per line; for a
+     * song LRCLIB doesn't have), timed to the vocals (or the original) at once.
+     */
+    fun pasteLyrics(text: String) {
+        val key = songKey ?: return
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return
+        val app = getApplication<Application>()
+        val tags = lyricsQuery()
+        val l = SongLyrics(source = "貼上", id = 0, trackName = tags.title, artistName = tags.artist, durationSec = 0.0,
+            synced = emptyList(), plain = lines.joinToString("\n"))
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                lyricsStore.save(key, l)
+                Songs.noLyricsMark(app, key).delete()
+                Songs.whisperTriedMark(app, key).delete()
+            }
+            SeparationStatus.setLyrics(key, "")
+            _state.update { it.copy(lyrics = l, lyricsStatus = SeparationService.LYRICS_WAITING) }
+            refreshSongs()
+            SeparationService.enqueueLyrics(app, key, _state.value.title)
+        }
+    }
+
     /** 早／晚: moves every line (+ = later). */
     fun shiftLyrics(ms: Long) = editLyrics { it.copy(offsetMs = it.offsetMs + ms) }
 

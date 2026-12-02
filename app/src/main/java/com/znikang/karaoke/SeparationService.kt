@@ -520,7 +520,7 @@ class SeparationService : Service() {
         private const val EXTRA_LYRICS_ONLY = "lyricsOnly"
         private const val EXTRA_FIRST = "first"
         private const val EXTRA_MODEL = "lyricsModel"
-        const val NO_LYRICS = "找不到歌詞，人聲也聽不出字"
+        const val NO_LYRICS = "網站找不到這首的歌詞（新歌常常還沒有）：到「歌詞」貼上歌詞，會自動對時間"
         const val LYRICS_WAITING = "排隊抓歌詞（正在分離的那首做完就輪到）"
         /** Queued lyrics work, with what is ahead: "等對歌詞時間（前面：分離「…」，再 2 首）". */
         const val LYRICS_WAITING_PREFIX = "等對歌詞時間"
