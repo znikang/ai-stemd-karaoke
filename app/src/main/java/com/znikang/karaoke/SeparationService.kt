@@ -121,7 +121,7 @@ class SeparationService : Service() {
      */
     private data class Job(
         val key: String, val title: String, val npuConfig: String, val lyricsOnly: Boolean = false,
-        val model: LyricsModel = LyricsModel.WHISPER_TURBO,  // 設定 → 歌詞辨識模型
+        val model: LyricsModel = LyricsModel.SENSEVOICE,  // 設定 → 歌詞辨識模型
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

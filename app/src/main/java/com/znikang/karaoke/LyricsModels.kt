@@ -16,10 +16,12 @@ import java.net.URL
  * Chinese / English / Japanese / Korean / Cantonese only).
  */
 enum class LyricsModel(val label: String, val note: String, val sizeMb: Int) {
-    WHISPER_TURBO("Whisper large-v3-turbo", "最準，手機上最慢（長的歌可能要二十分鐘以上）", 550),
-    WHISPER_SMALL("Whisper small", "快約 3–4 倍，聽寫準度降一些", 190),
-    WHISPER_BASE("Whisper base", "快約 10 倍，聽寫較不準", 60),
-    SENSEVOICE("SenseVoice small", "中英日韓粵，快很多；其他語言聽不懂", 240);
+    // SenseVoice first and the default: in the Mac's 模型比較 runs it was the most accurate
+    // on average and by far the fastest; Whisper turbo for other languages.
+    SENSEVOICE("SenseVoice small", "推薦：中英日韓粵最準又最快；其他語言聽不懂", 240),
+    WHISPER_TURBO("Whisper large-v3-turbo", "什麼語言都聽得懂，手機上很慢（長的歌可能要二十分鐘以上）", 550),
+    WHISPER_SMALL("Whisper small", "比 turbo 快約 3–4 倍，聽寫較不準", 190),
+    WHISPER_BASE("Whisper base", "比 turbo 快約 10 倍，聽寫最不準", 60);
 
     /** A recognizer for PhoneLyrics. */
     fun asr(c: Context): PhoneLyrics.Asr = when (this) {
@@ -41,7 +43,7 @@ enum class LyricsModel(val label: String, val note: String, val sizeMb: Int) {
     }
 
     companion object {
-        fun of(name: String?) = entries.firstOrNull { it.name == name } ?: WHISPER_TURBO
+        fun of(name: String?) = entries.firstOrNull { it.name == name } ?: SENSEVOICE
     }
 }
 

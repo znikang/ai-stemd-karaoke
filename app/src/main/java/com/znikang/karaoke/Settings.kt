@@ -44,7 +44,7 @@ object Settings {
     fun scoring(c: Context): Boolean = prefs(c).getBoolean("scoring", false)
 
     /** 歌詞辨識模型 (LyricsModel's name): what 對歌詞時間 listens with. */
-    fun lyricsModel(c: Context): String = prefs(c).getString("lyricsModel", LyricsModel.WHISPER_TURBO.name)!!
+    fun lyricsModel(c: Context): String = prefs(c).getString("lyricsModel", LyricsModel.SENSEVOICE.name)!!
     fun setLyricsModel(c: Context, name: String) = prefs(c).edit().putString("lyricsModel", name).apply()
     fun setScoring(c: Context, on: Boolean) = prefs(c).edit().putBoolean("scoring", on).apply()
 
