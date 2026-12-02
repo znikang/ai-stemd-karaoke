@@ -23,6 +23,7 @@ class App : Application() {
         super.onCreate()
         instance = this
         Diagnostics.install(this)
+        Thread { LyricsModel.removeDropped(this) }.start()
         val qnnCache = File(filesDir, "qnn").apply { mkdirs() }
         NativeBridge.setPaths(native, qnnCache.path, applicationInfo.nativeLibraryDir)
         if (isMainProcess()) {
