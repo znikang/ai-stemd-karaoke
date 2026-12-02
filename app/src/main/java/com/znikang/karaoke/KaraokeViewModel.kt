@@ -50,7 +50,7 @@ data class KaraokeState(
     val bgSkip: Int = 0,             // 換背景 presses (輪播 jumps ahead)
     val bgMusic: Float = 1f,         // 隨音樂 0..1
     val music: MusicMap? = null,     // beats, stem levels, sections of this song
-    val lyricsStatus: String = "",  // "Whisper 聽寫人聲中…", "找不到歌詞…", "" when shown
+    val lyricsStatus: String = "",  // "SenseVoice 聽寫人聲中…", "找不到歌詞…", "" when shown
     val scoring: Boolean = false,    // 音準評分 on (設定)
     val latencyMs: Int = 0,          // speaker / Bluetooth delay, taken off `position` (0 = unknown)
     val pitch: ShortArray? = null,   // the original singer's pitch per 20 ms (RefPitch)

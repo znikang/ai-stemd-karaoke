@@ -195,7 +195,7 @@ private fun SeparationList(vm: KaraokeViewModel) {
         Triple(e.key, if (e.value == SeparationService.LYRICS_WAITING) "等對歌詞時間" else e.value, e.value == SeparationService.LYRICS_WAITING)
     }).sortedBy { if (it.third) 1 else 0 }
     if (rows.isEmpty()) {
-        Text("沒有歌在處理。加入曲庫的歌會自動排隊分離人聲，分好再用 Whisper 對歌詞時間。",
+        Text("沒有歌在處理。加入曲庫的歌會自動排隊分離人聲，分好再聽人聲對歌詞時間（設定裡選的辨識模型，預設 SenseVoice）。",
             color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         return
     }
