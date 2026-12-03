@@ -13,7 +13,10 @@ class Pcm(val handle: Long) : Closeable {
     val frames: Long get() = NativeBridge.pcmFrames(handle)
     val rate: Int get() = NativeBridge.pcmRate(handle)
 
-    override fun close() = NativeBridge.pcmFree(handle)
+    private val open = java.util.concurrent.atomic.AtomicBoolean(true)
+
+    /** Frees the memory; a second call does nothing. */
+    override fun close() { if (open.getAndSet(false)) NativeBridge.pcmFree(handle) }
 
     /**
      * Mono floats, every [factor] frames averaged (the analyses: vocal activity, pitch),
