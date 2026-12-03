@@ -176,24 +176,25 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
      * when it has none, or only one from before separation) and where the
      * singing is, into the state; then the WAVs decoded for the load are deleted.
      */
-    private fun afterLoad(key: String, mix: Songs.Wav, vocals: Songs.Wav?) {
+    /** The caches from the song just decoded (in memory); the Pcms are closed here. */
+    private fun afterLoad(key: String, mix: Pcm, vocals: Pcm?) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val (mapVocal, pitch) = withContext(Dispatchers.Default) {
                 try {
                     val f = MusicMap.file(Songs.dir(app, key))
                     val map = MusicMap.load(f)?.takeIf { it.withVocals || vocals == null } ?: run {
-                        val err = NativeBridge.buildMusicMap(mix.file.path, vocals?.file?.path ?: "", f.path)
+                        val err = NativeBridge.buildMusicMapPcm(mix.handle, vocals?.handle ?: 0L, f.path)
                         if (err != null) Log.w("Karaoke", "music map: $err")
                         MusicMap.load(f)
                     }
-                    val vocal = vocals?.let { VocalActivity.load(app, key, it.file) }
+                    val vocal = vocals?.let { VocalActivity.load(app, key, it) }
                     // 音準評分: the original's pitch (worked out once, a few seconds, then cached).
-                    val pitch = vocals?.let { runCatching { RefPitch.load(app, key, it.file) }.getOrNull() }
+                    val pitch = vocals?.let { runCatching { RefPitch.load(app, key, it) }.getOrNull() }
                     (map to vocal) to pitch
                 } finally {
-                    mix.done()
-                    vocals?.done()
+                    mix.close()
+                    vocals?.close()
                 }
             }
             val (map, vocal) = mapVocal
@@ -732,15 +733,15 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 loadSeparated(key, keepPlace = false)
                 return@launch
             }
-            // Kept compressed: decoded for this load (a second or two), then the WAV goes.
+            // Decoded straight into memory (no WAV file) and loaded from there.
             val (err, wav) = withContext(Dispatchers.IO) {
                 NativeBridge.setPlaying(handle, false)
-                val w = try { Songs.wav(app, key, Songs.Part.ORIGINAL) } catch (e: Exception) { return@withContext (e.message ?: "解碼失敗") to null }
+                val w = try { Songs.pcm(app, key, Songs.Part.ORIGINAL) } catch (e: Throwable) { return@withContext (e.message ?: "解碼失敗") to null }
                     ?: return@withContext "找不到這首的檔案" to null
-                NativeBridge.loadStems(handle, arrayOf(w.file.path)) to w
+                NativeBridge.loadStemsPcm(handle, longArrayOf(w.handle)) to w
             }
             if (err != null || wav == null) {
-                wav?.done()
+                wav?.close()
                 if (songKey == key) _state.update { it.copy(status = KaraokeState.Status.Error, message = "讀不了這首：$err") }
                 return@launch
             }
@@ -765,18 +766,18 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val wasPlaying = if (keepPlace) _state.value.playing else true
         val vocalsOn = keepPlace  // a song that is ready from the start begins as 伴唱
         viewModelScope.launch {
-            // Both stems decoded for this load (AAC -> WAV in the cache), then the WAVs go.
+            // Both parts decoded straight into memory (no WAV files) and loaded from there.
             val (err, wavs) = withContext(Dispatchers.IO) {
                 var last: String? = null
-                for (attempt in 0..1) {  // a just-separated WAV may be encoded to AAC meanwhile: once more
-                    val i = try { Songs.wav(app, key, Songs.Part.INSTRUMENTAL) } catch (e: Exception) { last = e.message; null }
-                    val v = try { Songs.wav(app, key, Songs.Part.VOCALS) } catch (e: Exception) { last = e.message; null }
+                for (attempt in 0..1) {  // an older version's WAV may be encoded to AAC meanwhile: once more
+                    val i = try { Songs.pcm(app, key, Songs.Part.INSTRUMENTAL) } catch (e: Throwable) { last = e.message; null }
+                    val v = try { Songs.pcm(app, key, Songs.Part.VOCALS) } catch (e: Throwable) { last = e.message; null }
                     if (i != null && v != null) {
-                        val e = NativeBridge.loadStems(handle, arrayOf(i.file.path, v.file.path))
+                        val e = NativeBridge.loadStemsPcm(handle, longArrayOf(i.handle, v.handle))
                         if (e == null) return@withContext null to (i to v)
                         last = e
                     }
-                    i?.done(); v?.done()
+                    i?.close(); v?.close()
                 }
                 (last ?: "找不到分好的檔") to null
             }
@@ -1199,12 +1200,11 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val dir = Songs.dir(app, key)
         val ext = fileName.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "mp3"
-        val tmpWav = File(File(app.cacheDir, "wav").apply { mkdirs() }, "$key-add-${System.nanoTime()}.wav")
+        // Decoding it once (into memory) tells whether this phone can play it at all.
+        val pcm = AudioDecoder.decodeToPcm(app, uri)
         try {
-            // Decoding it once tells whether this phone can play it at all.
-            AudioDecoder.decodeToWav(app, uri, tmpWav)
             if (ext in setOf("wav", "wave", "flac", "aif", "aiff", "aifc")) {
-                AacFile.encodeWav(tmpWav, File(dir, "source.m4a"), Songs.BITRATE)
+                AacFile.encodePcm(pcm, File(dir, "source.m4a"), Songs.BITRATE)
             } else {
                 val part = File(dir, "source.$ext.part")
                 (app.contentResolver.openInputStream(uri) ?: error("打不開檔案")).use { input ->
@@ -1213,7 +1213,7 @@ class KaraokeViewModel(app: Application) : AndroidViewModel(app) {
                 if (!part.renameTo(File(dir, "source.$ext"))) error("無法寫入")
             }
         } finally {
-            tmpWav.delete()
+            pcm.close()
         }
     }
 

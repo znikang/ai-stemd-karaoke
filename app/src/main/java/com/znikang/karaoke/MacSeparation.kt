@@ -86,18 +86,18 @@ object MacSeparation {
             if (!vocals.renameTo(voc)) vocals.copyTo(voc, overwrite = true)
         }
         dir.deleteRecursively()
-        // Beats / levels / sections and where the singing is, from WAVs (decoded for this if need be).
+        // Beats / levels / sections and where the singing is, from the two parts decoded into memory.
         File(Songs.dir(c, key), "vocal.act").delete()
         File(Songs.dir(c, key), "vocal.pitch").delete()  // 音準評分's tune: from these vocals next time
-        val i = Songs.wav(c, key, Songs.Part.INSTRUMENTAL)
-        val v = Songs.wav(c, key, Songs.Part.VOCALS)
+        val i = Songs.pcm(c, key, Songs.Part.INSTRUMENTAL)
+        val v = Songs.pcm(c, key, Songs.Part.VOCALS)
         try {
             if (i != null && v != null) {
-                NativeBridge.buildMusicMap(i.file.path, v.file.path, MusicMap.file(Songs.dir(c, key)).path)
-                VocalActivity.load(c, key, v.file)
+                NativeBridge.buildMusicMapPcm(i.handle, v.handle, MusicMap.file(Songs.dir(c, key)).path)
+                VocalActivity.load(c, key, v)
             }
         } finally {
-            i?.done(); v?.done()
+            i?.close(); v?.close()
         }
         Songs.compress(c, key)  // the WAVs of an older Mac's stems -> AAC (nothing to do otherwise)
         return id

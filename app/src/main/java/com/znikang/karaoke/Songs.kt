@@ -96,6 +96,34 @@ object Songs {
     }
 
     /**
+     * [part] of [key] decoded into memory (no WAV): the kept AAC (or an older version's
+     * WAV), the added file for ORIGINAL. Null if the song has no such file. Blocking.
+     */
+    fun pcm(c: Context, key: String, part: Part): Pcm? {
+        val f = when (part) {
+            Part.ORIGINAL -> source(c, key) ?: original(c, key).takeIf { it.length() > 1024 }
+            Part.INSTRUMENTAL -> instrumental(c, key).takeIf { it.length() > 44 } ?: instrumentalKept(c, key).takeIf { it.isFile }
+            Part.VOCALS -> vocals(c, key).takeIf { it.length() > 44 } ?: vocalsKept(c, key).takeIf { it.isFile }
+        } ?: return null
+        return AudioDecoder.decodeToPcm(c, f)
+    }
+
+    /**
+     * What the lyrics recognizers listen to: a small 16 kHz mono WAV in the cache (~2 MB a
+     * minute) from [vocals] if given, else the kept vocals (or the original) decoded for it.
+     */
+    fun lyricsWav(c: Context, key: String, vocals: Pcm? = null): Wav? {
+        val p = vocals ?: pcm(c, key, Part.VOCALS) ?: pcm(c, key, Part.ORIGINAL) ?: return null
+        try {
+            val out = tempWav(c, key, Part.VOCALS)
+            NativeBridge.pcmWriteWav16kMono(p.handle, out.path)?.let { out.delete(); error(it) }
+            return Wav(out, temp = true)
+        } finally {
+            if (vocals == null) p.close()
+        }
+    }
+
+    /**
      * Every WAV of [key] encoded to AAC (.m4a) and deleted (instrumental, vocals;
      * an older version's original.wav -> source.m4a). Blocking, seconds per file.
      */

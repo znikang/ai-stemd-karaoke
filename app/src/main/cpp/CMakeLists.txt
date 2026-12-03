@@ -86,6 +86,7 @@ add_library(karaoke SHARED
     AudioPlayer.cpp
     MusicMap.cpp
     karaoke_jni.cpp
+    pcm_jni.cpp      # decoded audio in native memory (no temp WAVs)
     whisper_jni.cpp
     sensevoice.cpp
     sensevoice_jni.cpp)

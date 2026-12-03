@@ -16,7 +16,21 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kHop = kMapHopMs / 1000.0;
 
-bool readMono(const std::string& path, std::vector<float>& mono, double& sr, std::string* err) {
+bool readMono(const PcmRef& m, std::vector<float>& mono, double& sr) {
+    mono.resize(static_cast<size_t>(m.frames));
+    for (int64_t i = 0; i < m.frames; ++i)
+        mono[static_cast<size_t>(i)] = (m.data[2 * i] + m.data[2 * i + 1]) * (0.5f / 32768.0f);
+    sr = m.rate;
+    return true;
+}
+
+// From memory when given, else the WAV file.
+bool readMono(const std::string& path, const PcmRef& m, std::vector<float>& mono, double& sr, std::string* err) {
+    if (!m.empty()) return readMono(m, mono, sr);
+    if (path.empty()) {
+        if (err) *err = "沒有音檔";
+        return false;
+    }
     std::vector<int16_t> pcm;
     int64_t frames = 0;
     if (!stemdj::readWavAsInt16Stereo(path, pcm, frames, sr, err)) return false;
@@ -189,7 +203,8 @@ template <typename T> void put(std::vector<uint8_t>& o, T v) {
 }  // namespace
 
 std::string buildMusicMap(const MusicMapInput& in, const std::string& outPath) {
-    const bool stems = !in.drums.empty() && !in.bass.empty() && !in.other.empty();
+    const bool stems = (!in.drums.empty() || !in.drumsPcm.empty()) && (!in.bass.empty() || !in.bassPcm.empty()) &&
+                       (!in.other.empty() || !in.otherPcm.empty());
     std::string err;
     double sr = 0;
     std::vector<float> mono;
@@ -199,22 +214,23 @@ std::string buildMusicMap(const MusicMapInput& in, const std::string& outPath) {
 
     if (stems) {
         // Drums first: its length sets the frame count, and it is what the beat tracker hears.
-        if (!readMono(in.drums, mono, sr, &err)) return "讀不了鼓: " + err;
+        if (!readMono(in.drums, in.drumsPcm, mono, sr, &err)) return "讀不了鼓: " + err;
         frames = static_cast<size_t>(mono.size() / std::max(1.0, sr * kHop));
         lv[0] = toLevel(rms(mono, sr, frames));
         beatSource = std::move(mono);
         double sr2 = 0;
         const std::string* others[] = {&in.bass, &in.other};
+        const PcmRef* othersPcm[] = {&in.bassPcm, &in.otherPcm};
         for (int c = 0; c < 2; ++c) {
-            if (!readMono(*others[c], mono, sr2, &err)) return "讀不了分軌: " + err;
+            if (!readMono(*others[c], *othersPcm[c], mono, sr2, &err)) return "讀不了分軌: " + err;
             lv[static_cast<size_t>(c + 1)] = toLevel(rms(mono, sr2, frames));
             // A song without much drums: track the beat on drums + bass + other.
             if (lv[0].empty() || percentile(lv[0], 0.9) < 0.2f)
                 for (size_t i = 0; i < std::min(mono.size(), beatSource.size()); ++i) beatSource[i] += mono[i];
         }
     } else {
-        if (in.mix.empty()) return "沒有音檔";
-        if (!readMono(in.mix, mono, sr, &err)) return "讀不了音檔: " + err;
+        if (in.mix.empty() && in.mixPcm.empty()) return "沒有音檔";
+        if (!readMono(in.mix, in.mixPcm, mono, sr, &err)) return "讀不了音檔: " + err;
         frames = static_cast<size_t>(mono.size() / std::max(1.0, sr * kHop));
         // Bands of one mix: kick + bass < 150 Hz, hats/snare crack > 3 kHz, the rest in between.
         lv[1] = toLevel(rms(Biquad::make(false, 150, sr).run(mono), sr, frames));
@@ -223,8 +239,9 @@ std::string buildMusicMap(const MusicMapInput& in, const std::string& outPath) {
         beatSource = std::move(mono);
     }
     if (frames < 50) return "太短";
-    const bool vocals = !in.vocals.empty() && readMono(in.vocals, mono, sr, &err);
-    if (vocals) lv[3] = toLevel(rms(mono, sr, frames));
+    double srV = 0;
+    const bool vocals = (!in.vocals.empty() || !in.vocalsPcm.empty()) && readMono(in.vocals, in.vocalsPcm, mono, srV, &err);
+    if (vocals) lv[3] = toLevel(rms(mono, srV, frames));
     else lv[3].assign(frames, 0.0f);
     mono.clear();
     mono.shrink_to_fit();

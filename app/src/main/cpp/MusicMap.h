@@ -9,16 +9,27 @@
 //
 // From the separated stems when there are any; otherwise from one mix
 // (the original before separation), split into bands.
+#include <cstdint>
 #include <string>
 
 namespace karaoke {
 
+// Audio in memory: 16-bit stereo interleaved (a separation's stems, a decoded song).
+struct PcmRef {
+    const int16_t* data = nullptr;
+    int64_t frames = 0;
+    double rate = 44100.0;
+    bool empty() const { return data == nullptr || frames <= 0; }
+};
+
 struct MusicMapInput {
-    // Separated stems (16-bit WAV as Separator writes them). All three of
+    // Separated stems: WAV files, or (taken first) in memory. All three of
     // drums/bass/other, or none.
     std::string drums, bass, other, vocals;
+    PcmRef drumsPcm, bassPcm, otherPcm, vocalsPcm;
     // Used when there are no drums/bass/other: the instrumental or the original.
     std::string mix;
+    PcmRef mixPcm;
 };
 
 // Writes outPath (atomically: tmp + rename). Returns "" or an error message.

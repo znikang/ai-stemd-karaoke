@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -346,6 +347,7 @@ class SeparationService : Service() {
             return
         }
         var separated = false
+        var vocals: Pcm? = null
         try {
             report(if (job.npuConfig.isEmpty()) "載入模型" else "載入模型（NPU）", 0f)
             val model = Songs.ensureModel(this)
@@ -353,32 +355,53 @@ class SeparationService : Service() {
             npu = NativeBridge.npuActive(app.native)
             if (cancelRequested.get()) throw InterruptedException()
             report("解碼原曲", 0f)
-            val original = Songs.wav(this, job.key, Songs.Part.ORIGINAL) ?: error("找不到原曲檔")
+            // All in memory: the original decoded, separated, the two parts encoded to AAC.
+            // No WAV is written (a 4-minute song used to leave ~160 MB of them on the way).
+            val original = Songs.pcm(this, job.key, Songs.Part.ORIGINAL) ?: error("找不到原曲檔")
             val stage = if (npu) "分離人聲 · NPU" else "分離人聲"
-            val err = try {
-                NativeBridge.separate(app.native, original.file.path, Songs.dir(this, job.key).path, ProgressListener { p ->
+            val parts = try {
+                NativeBridge.separatePcm(app.native, original.handle, Songs.dir(this, job.key).path, ProgressListener { p ->
                     report(stage, p)
                 })
             } finally {
-                original.done()
+                original.close()
             }
-            SeparationStatus.send(this, job.key, when (err) {
-                null -> SepState.Done((SystemClock.elapsedRealtime() - t0) / 1000f, npu)
-                "cancelled" -> SepState.Failed("已取消")
-                else -> SepState.Failed(err)
-            })
-            separated = err == null
+            if (parts == null) {
+                val err = NativeBridge.lastError(app.native) ?: "分離失敗"
+                SeparationStatus.send(this, job.key, SepState.Failed(if (err == "cancelled") "已取消" else err))
+            } else {
+                val inst = Pcm(parts[0])
+                vocals = Pcm(parts[1])
+                try {
+                    report("存成伴奏和人聲", 1f)
+                    AacFile.encodePcm(inst, File(Songs.dir(this, job.key), "instrumental.m4a"), Songs.BITRATE)
+                    AacFile.encodePcm(vocals, File(Songs.dir(this, job.key), "vocals.m4a"), Songs.BITRATE)
+                } finally {
+                    inst.close()
+                }
+                // Older WAVs of the song (an earlier run), and the caches of other vocals.
+                for (f in listOf(Songs.instrumental(this, job.key), Songs.vocals(this, job.key))) f.delete()
+                File(Songs.dir(this, job.key), "vocal.pitch").delete()
+                File(Songs.dir(this, job.key), "vocal.act").delete()
+                SeparationStatus.send(this, job.key, SepState.Done((SystemClock.elapsedRealtime() - t0) / 1000f, npu))
+                separated = true
+            }
         } catch (e: InterruptedException) {
             SeparationStatus.send(this, job.key, SepState.Failed("已取消"))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             SeparationStatus.send(this, job.key, SepState.Failed(e.message ?: e.javaClass.simpleName))
         }
         try {
-            // 伴唱 is usable already; where the singing is (for 間奏), then the lyrics.
-            if (separated) runCatching { VocalActivity.load(this, job.key) }
-            if (separated && !cancelRequested.get()) makeLyrics(job)
+            // 伴唱 is usable already; from the vocals still in memory: where the singing is
+            // (for 間奏), the original's pitch (音準評分), then the lyrics.
+            if (separated) {
+                runCatching { VocalActivity.load(this, job.key, vocals) }
+                runCatching { RefPitch.load(this, job.key, vocals) }
+            }
+            if (separated && !cancelRequested.get()) makeLyrics(job, vocals)
         } finally {
-            // Kept as MP3 only: the WAVs just made (and an older version's original.wav) are encoded and deleted.
+            vocals?.close()
+            // An older version's original.wav (if any) -> AAC; nothing to do otherwise.
             if (separated) runCatching { Songs.compress(this, job.key) }.onFailure { Log.w("Karaoke", "compress", it) }
             current = null
             if (wakeLock.isHeld) wakeLock.release()
@@ -391,7 +414,7 @@ class SeparationService : Service() {
      * song's tags, Whisper on the vocals, the lyrics aligned word by word.
      * Lyrics that already have word timing are kept.
      */
-    private fun makeLyrics(job: Job) {
+    private fun makeLyrics(job: Job, vocalsPcm: Pcm? = null) {
         val store = LyricsStore(this)
         val have = store.load(job.key)
         if (have?.hasWords == true) {
@@ -413,10 +436,10 @@ class SeparationService : Service() {
         }
         val phone = PhoneLyrics(this, asr = job.model.asr(this))
         try {
-            // The vocals as a WAV: just separated, or decoded from vocals.mp3 for this.
+            // The vocals as a small 16 kHz mono WAV (what the recognizers read): from the vocals
+            // just separated (in memory), or the kept ones decoded for this.
             SeparationStatus.sendLyrics(this, job.key, "準備人聲（解開音訊）…")
-            val vocals = Songs.wav(this, job.key, Songs.Part.VOCALS) ?: Songs.wav(this, job.key, Songs.Part.ORIGINAL)
-                ?: error("找不到人聲")
+            val vocals = Songs.lyricsWav(this, job.key, vocalsPcm) ?: error("找不到人聲")
             val tags = store.loadTags(job.key) ?: SongTags(job.title, "", "", 0.0)
             val l = try {
                 phone.make(vocals.file, have, tags) { msg ->

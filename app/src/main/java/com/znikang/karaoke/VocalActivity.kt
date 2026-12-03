@@ -28,6 +28,36 @@ object VocalActivity {
         return on
     }
 
+    /** Cached in vocal.act; else worked out from the vocals in memory. */
+    fun load(c: android.content.Context, key: String, vocals: Pcm?): BooleanArray? {
+        val cache = File(Songs.dir(c, key), "vocal.act")
+        if (cache.isFile && cache.length() > 0) return cache.readBytes().map { it != 0.toByte() }.toBooleanArray()
+        val p = vocals ?: return load(c, key, null as File?)
+        val on = runCatching { compute(p) }.getOrNull() ?: return null
+        runCatching { cache.writeBytes(ByteArray(on.size) { if (on[it]) 1 else 0 }) }
+        return on
+    }
+
+    /** The vocals in memory -> activity per 0.1 s (read a hop at a time). */
+    fun compute(p: Pcm): BooleanArray {
+        val rate = p.rate.coerceAtLeast(1)
+        val hop = (rate * HOP_MS / 1000).toInt().coerceAtLeast(1)
+        val n = (p.frames / hop).toInt()
+        val rms = FloatArray(n)
+        val buf = ByteBuffer.allocateDirect(hop * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (k in 0 until n) {
+            val got = NativeBridge.pcmRead(p.handle, k.toLong() * hop, hop, buf)
+            val sb = buf.asShortBuffer()
+            var acc = 0.0
+            for (i in 0 until got) {
+                val m = (sb.get(2 * i) + sb.get(2 * i + 1)) / 65536f
+                acc += m * m
+            }
+            rms[k] = sqrt(acc / hop).toFloat()
+        }
+        return activity(rms)
+    }
+
     /** 16-bit PCM WAV (as WavIO writes it) -> activity per 0.1 s. */
     fun compute(wav: File): BooleanArray {
         RandomAccessFile(wav, "r").use { f ->

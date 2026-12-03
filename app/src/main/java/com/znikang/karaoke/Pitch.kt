@@ -87,6 +87,21 @@ object RefPitch {
         return cents
     }
 
+    /** Cached in vocal.pitch; else worked out from the vocals in memory. */
+    fun load(c: android.content.Context, key: String, vocals: Pcm?): ShortArray? {
+        val cache = File(Songs.dir(c, key), "vocal.pitch")
+        if (cache.isFile && cache.length() >= 2) return load(c, key, null as File?)
+        val p = vocals ?: return null
+        val factor = (p.rate / 11025f).roundToInt().coerceAtLeast(1)
+        val cents = runCatching { track(p.mono(factor), p.rate.toFloat() / factor) }.getOrNull() ?: return null
+        runCatching {
+            val bb = ByteBuffer.allocate(cents.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (v in cents) bb.putShort(v)
+            cache.writeBytes(bb.array())
+        }
+        return cents
+    }
+
     /** 16-bit PCM WAV -> cents per 20 ms. */
     fun compute(wav: File): ShortArray {
         val (x, rate) = readMono(wav)

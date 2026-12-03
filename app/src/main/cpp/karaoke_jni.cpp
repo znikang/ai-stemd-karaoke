@@ -25,10 +25,14 @@
 #include "AudioPlayer.h"
 #include "MusicMap.h"
 #include "OnnxBackend.h"
-#include "Separator.h"  // loadStemFiles, separateWavFile
+#include "Pcm.h"
+#include "Resampler.h"
+#include "Separator.h"  // loadStemFiles, separateWavFile, separate
 #include "WavIO.h"
 
 using namespace stemdj;
+using karaoke::P;
+using karaoke::Pcm;
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "Karaoke", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "Karaoke", __VA_ARGS__)
@@ -47,6 +51,7 @@ struct Native {
     std::string cacheDir;     // compiled NPU graphs, probe log
     std::string qnnPluginPath;  // libonnxruntime_providers_qnn.so (arm64 builds only)
     std::atomic<bool> cancel{false};
+    std::string lastError;    // separatePcm's, for lastError()
     Native() {
         player.engine()->setCrossfader(0.0f);  // deck A only
         player.engine()->setMasterGain(1.0f);
@@ -187,6 +192,38 @@ FN(jstring, loadStems)(JNIEnv* env, jobject, jlong h, jobjectArray paths) {
         return env->NewStringUTF(err.empty() ? "load failed" : err.c_str());
     }
     LOGI("loaded %d stem(s), %lld frames @ %.0f Hz", track->numStems,
+         static_cast<long long>(track->length), track->sampleRate);
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->controlMutex);
+    n->player.engine()->deck(kDeck).loadTrack(std::move(track));
+    return nullptr;
+}
+
+// The song from memory (Pcm handles: stem 0, stem 1...), no WAV in between. The Pcms are
+// copied (the caller still reads them for the caches) and stay the caller's.
+FN(jstring, loadStemsPcm)(JNIEnv* env, jobject, jlong h, jlongArray pcms) {
+    const int count = std::clamp<int>(env->GetArrayLength(pcms), 1, kMaxStems);
+    std::vector<jlong> hs(static_cast<size_t>(count));
+    env->GetLongArrayRegion(pcms, 0, count, hs.data());
+    auto track = std::make_unique<TrackData>();
+    try {
+        track->numStems = count;
+        for (int s = 0; s < count; ++s) {
+            Pcm* p = P(hs[static_cast<size_t>(s)]);
+            if (!p || p->frames() < 2) return env->NewStringUTF("沒有聲音");
+            if (s == 0) {
+                track->sampleRate = p->rate;
+                track->length = p->frames();
+            } else {
+                if (std::abs(p->rate - track->sampleRate) > 0.5) return env->NewStringUTF("分軌的取樣率不一樣");
+                track->length = std::min(track->length, p->frames());
+            }
+            track->pcm[static_cast<size_t>(s)] = p->data;
+        }
+    } catch (const std::bad_alloc&) {
+        return env->NewStringUTF("記憶體不足");
+    }
+    LOGI("loaded %d stem(s) from memory, %lld frames @ %.0f Hz", track->numStems,
          static_cast<long long>(track->length), track->sampleRate);
     Native* n = N(h);
     std::lock_guard<std::mutex> g(n->controlMutex);
@@ -395,6 +432,113 @@ FN(jstring, separate)(JNIEnv* env, jobject, jlong h, jstring inWav, jstring outD
     rmdir(tmp.c_str());
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     LOGI("separate: %.1f s (%s)", secs, err.empty() ? "ok" : err.c_str());
+    return jstr(env, err);
+}
+
+// Blocking (background thread): the song in memory -> [instrumental, vocals] as new Pcm
+// handles (the caller frees them), music.map written into [outDir] from the four stems
+// on the way. No WAV is written. Null on failure: lastError() says why ("cancelled"...).
+FN(jlongArray, separatePcm)(JNIEnv* env, jobject, jlong h, jlong src, jstring outDir, jobject listener) {
+    Native* n = N(h);
+    std::lock_guard<std::mutex> g(n->sepMutex);
+    n->cancel = false;
+    n->lastError.clear();
+    Pcm* in = P(src);
+    if (!n->onnx || !n->onnx->isLoaded()) { n->lastError = "model not loaded"; return nullptr; }
+    if (!in || in->frames() < 2) { n->lastError = "沒有聲音"; return nullptr; }
+    const std::string out = str(env, outDir);
+
+    jmethodID onProgress = nullptr;
+    if (listener) onProgress = env->GetMethodID(env->GetObjectClass(listener), "onProgress", "(F)V");
+    float lastSent = -1.0f;
+    auto progress = [&](float p) {
+        if (!onProgress || (p - lastSent < 0.002f && p < 1.0f)) return;  // throttle
+        lastSent = p;
+        env->CallVoidMethod(listener, onProgress, p);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+
+    const auto t0 = std::chrono::steady_clock::now();
+    auto inst = std::make_unique<Pcm>();
+    auto voc = std::make_unique<Pcm>();
+    try {
+        // 44.1 kHz float stereo, as the model takes it.
+        const int64_t frames = in->frames();
+        std::vector<float> L(static_cast<size_t>(frames)), R(static_cast<size_t>(frames));
+        for (int64_t i = 0; i < frames; ++i) {
+            L[i] = in->data[2 * i] * (1.0f / 32768.0f);
+            R[i] = in->data[2 * i + 1] * (1.0f / 32768.0f);
+        }
+        if (std::abs(in->rate - 44100.0) > 0.5) {
+            L = stemdj::resample(L.data(), frames, in->rate, 44100.0);
+            R = stemdj::resample(R.data(), frames, in->rate, 44100.0);
+        }
+        SeparateOptions opt;
+        opt.threads = 1;  // ORT already uses the worker cores inside each run
+        std::unique_ptr<TrackData> t = separate(*n->onnx, L.data(), R.data(), static_cast<int64_t>(std::min(L.size(), R.size())),
+                                                opt, progress, &n->cancel);
+        L = {};
+        R = {};
+        if (!t || t->numStems < 4) { n->lastError = "分離失敗"; return nullptr; }
+        // What the background moves to, while the four stems are here (not fatal).
+        karaoke::MusicMapInput mi;
+        auto ref = [&](int s) { return karaoke::PcmRef{t->pcm[static_cast<size_t>(s)].data(), t->length, t->sampleRate}; };
+        mi.drumsPcm = ref(0);
+        mi.bassPcm = ref(1);
+        mi.otherPcm = ref(2);
+        mi.vocalsPcm = ref(3);
+        try {
+            const std::string me = karaoke::buildMusicMap(mi, out + "/music.map");
+            if (!me.empty()) LOGE("music map: %s", me.c_str());
+        } catch (const std::exception& e) {
+            LOGE("music map: %s", e.what());
+        }
+        // 伴奏 = drums + bass + other (saturating), 人聲 = vocals.
+        const size_t samples = static_cast<size_t>(t->length) * 2;
+        inst->rate = voc->rate = t->sampleRate;
+        inst->data.resize(samples);
+        for (size_t i = 0; i < samples; ++i) {
+            const int v = t->pcm[0][i] + t->pcm[1][i] + t->pcm[2][i];
+            inst->data[i] = static_cast<int16_t>(std::clamp(v, -32768, 32767));
+        }
+        t->pcm[0] = {};
+        t->pcm[1] = {};
+        t->pcm[2] = {};
+        voc->data = std::move(t->pcm[3]);
+        voc->data.resize(samples);
+    } catch (const Cancelled&) {
+        n->lastError = "cancelled";
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        n->lastError = "記憶體不足";
+        return nullptr;
+    } catch (const std::exception& e) {
+        n->lastError = e.what();
+        return nullptr;
+    }
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    LOGI("separatePcm: %.1f s", secs);
+    jlongArray r = env->NewLongArray(2);
+    const jlong hs[2] = {reinterpret_cast<jlong>(inst.release()), reinterpret_cast<jlong>(voc.release())};
+    env->SetLongArrayRegion(r, 0, 2, hs);
+    return r;
+}
+
+FN(jstring, lastError)(JNIEnv* env, jobject, jlong h) { return jstr(env, N(h)->lastError); }
+
+// Music map from memory: one mix (Pcm) plus the vocals (Pcm, or 0). Null or an error message.
+FN(jstring, buildMusicMapPcm)(JNIEnv* env, jobject, jlong mix, jlong vocals, jstring outPath) {
+    karaoke::MusicMapInput mi;
+    if (Pcm* m = P(mix)) mi.mixPcm = {m->data.data(), m->frames(), m->rate};
+    if (Pcm* v = P(vocals)) mi.vocalsPcm = {v->data.data(), v->frames(), v->rate};
+    std::string err;
+    try {
+        err = karaoke::buildMusicMap(mi, str(env, outPath));
+    } catch (const std::bad_alloc&) {
+        err = "記憶體不足";
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
     return jstr(env, err);
 }
 

@@ -56,6 +56,26 @@ object NativeBridge {
     /** music.map (beats, levels, sections) from one mix + vocals ("" = none). Null or an error. */
     external fun buildMusicMap(mixWav: String, vocalsWav: String, outPath: String): String?
 
+    // --- decoded audio in native memory (pcm_jni.cpp): no temp WAVs ---
+    external fun pcmNew(): Long
+    external fun pcmFree(pcm: Long)
+    external fun pcmReserve(pcm: Long, frames: Long)
+    /** Decoder output ([bytes] at [offset] of a direct buffer) appended. False: out of memory. */
+    external fun pcmAppend(pcm: Long, buf: java.nio.ByteBuffer, offset: Int, bytes: Int, rate: Int, channels: Int, isFloat: Boolean): Boolean
+    external fun pcmFrames(pcm: Long): Long
+    external fun pcmRate(pcm: Long): Int
+    /** Frames [from, from + count) as 16-bit stereo into a direct buffer. @return frames copied. */
+    external fun pcmRead(pcm: Long, from: Long, count: Int, dst: java.nio.ByteBuffer): Int
+    /** A small 16 kHz mono WAV for the lyrics recognizers. Null or an error. */
+    external fun pcmWriteWav16kMono(pcm: Long, path: String): String?
+    /** The song from memory: one Pcm per stem (copied). Null or an error. */
+    external fun loadStemsPcm(handle: Long, pcms: LongArray): String?
+    /** The song in memory -> [instrumental, vocals] (new Pcms, the caller's); music.map into [outDir]. Null: see lastError. */
+    external fun separatePcm(handle: Long, pcm: Long, outDir: String, listener: ProgressListener?): LongArray?
+    external fun lastError(handle: Long): String?
+    /** music.map from a mix + vocals (0 = none) in memory. Null or an error. */
+    external fun buildMusicMapPcm(mix: Long, vocals: Long, outPath: String): String?
+
     // --- whisper.cpp: word-timed lyrics (whisper_jni.cpp, from StemDJ) ---
     external fun whisperInit(modelPath: String): Long
     external fun whisperFree(ctx: Long)
